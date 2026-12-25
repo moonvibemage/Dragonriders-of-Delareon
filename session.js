@@ -1,0 +1,38 @@
+// Carries moves and views between the two seats: INIT, ACTION, VIEW, ERROR.
+(() => {
+  let role = null, n = Date.now();
+  const emit = (type, detail) => dispatchEvent(new CustomEvent(type, { detail }));
+  async function push() {
+    const mine = await Host.view(0);
+    if (!mine) return;
+    emit('view', mine);
+    Net.send('VIEW', { view: await Host.view(1) });
+  }
+  addEventListener('net', ({ detail: d }) => {
+    role = d.role || null;
+    if (role === 'host') Host.open(d.code.split('.')[0]).then(push);
+    else if (!role) Host.clear();
+    if (role === 'guest' && d.state === 'connected') Net.send('INIT');
+  });
+  Net.onMessage = async m => {
+    if (role === 'host') {
+      if (m.type === 'INIT') { await Host.ensure(); return push(); }
+      if (m.type !== 'ACTION') return;
+      const error = await Host.act(1, m.n, m.name, m.args);
+      if (error) Net.send('ERROR', { n: m.n, message: error });
+      return push(); // also resyncs the guest after a refused move
+    }
+    if (m.type === 'VIEW') emit('view', m.view);
+    if (m.type === 'ERROR') emit('refused', String(m.message));
+  };
+  window.Session = {
+    async act(name, args) {
+      n += 1;
+      if (role === 'guest') return Net.send('ACTION', { n, name, args });
+      const error = await Host.act(0, n, name, args);
+      if (error) emit('refused', error);
+      await push();
+    },
+  };
+  addEventListener('refused', e => { document.getElementById('note').textContent = e.detail; });
+})();
