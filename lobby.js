@@ -21,5 +21,22 @@
     catch { $('link').select(); }
     setTimeout(() => { $('copy').textContent = 'Copy link'; }, 1500);
   };
+  // asks the TURN server for a relay address, which proves it is reachable and accepts the login
+  $('relay').onclick = async () => {
+    const say = t => { $('relayResult').textContent = t; };
+    say('Testing…');
+    try {
+      const pc = new RTCPeerConnection({ iceServers: window.DOD_ICE, iceTransportPolicy: 'relay' });
+      let found = false;
+      const done = new Promise(end => {
+        pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate.includes(' typ relay')) found = true; if (found || !e.candidate) end(); };
+        setTimeout(end, 10000);
+      });
+      pc.createDataChannel('test');
+      await pc.setLocalDescription(await pc.createOffer());
+      await done; pc.close();
+      say(found ? 'Relay works on this network.' : 'Relay not reachable: check the login in config.js, or this network blocks it.');
+    } catch (e) { say(`Relay test failed: ${e.message}`); }
+  };
   Net.start();
 })();

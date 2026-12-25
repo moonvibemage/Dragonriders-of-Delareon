@@ -13,7 +13,7 @@ h2{font:600 17px Cinzel,Georgia,serif;color:var(--gold);margin:18px 0 8px}
 .card{height:var(--h);aspect-ratio:530/786;max-width:100%;padding:0;background:var(--wood);border:2px solid transparent;border-radius:6px;color:inherit;font:inherit;cursor:pointer;overflow:hidden}
 .card.wide{aspect-ratio:786/655}
 .card img{display:block;width:100%;height:100%;object-fit:contain}
-.card[aria-pressed=true]{border-color:var(--sapphire)}
+.card[aria-pressed=true]{border:4px solid var(--sapphire);box-shadow:0 0 14px var(--sapphire)}
 button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 #zoom{position:fixed;z-index:1000;pointer-events:none;object-fit:contain;filter:drop-shadow(0 8px 24px #000);opacity:0;scale:.92;transition:opacity .15s,scale .15s}
 #zoom.show{opacity:1;scale:1}

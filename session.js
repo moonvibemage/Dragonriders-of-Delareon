@@ -35,7 +35,10 @@
   window.Session = {
     async act(name, args) {
       n += 1;
-      if (role === 'guest') return Net.send('ACTION', { n, name, args });
+      if (role === 'guest') {
+        if (!Net.send('ACTION', { n, name, args })) emit('refused', 'Not connected to Player 1, so your choice was not sent. Try again once connected.');
+        return;
+      }
       const error = await Host.act(0, n, name, args);
       if (error) emit('refused', error);
       await push();

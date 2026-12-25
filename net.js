@@ -14,8 +14,10 @@
     dispatchEvent(new CustomEvent('net', { detail }));
     Net.onStatus(detail);
   };
-  const post = (c, type, data) => { if (c && c.open) c.send({ ...data, v: V, type }); };
+  const post = (c, type, data) => { if (!c || !c.open) return false; c.send({ ...data, v: V, type }); return true; };
   Net.send = (type, data) => post(conn, type, data);
+  // the signalling socket only introduces the players, so restore it without touching a working link
+  const resignal = () => { if (peer && peer.disconnected && !peer.destroyed) peer.reconnect(); };
 
   function teardown() {
     clearTimeout(timer); timer = null;
@@ -71,6 +73,7 @@
     const silent = Date.now() - seen > TIMEOUT;
     if (S.role === 'guest' && silent) return retry(lost());
     if (conn && silent) drop(conn); // the host keeps its heartbeat running
+    resignal();
     post(conn, 'PING');
     timer = setTimeout(heartbeat, 3000);
   }
@@ -93,7 +96,13 @@
       wire(c);
       c.on('open', () => post(c, 'HELLO', { key: S.key, token: S.token }));
     });
-    me.on('error', e => { if (me === peer) retry(e.type === 'peer-unavailable' ? 'Host not found. Trying again.' : 'Connection problem. Trying again.'); });
+    me.on('disconnected', () => { if (me === peer) resignal(); });
+    me.on('error', e => {
+      if (me !== peer) return;
+      console.warn(e.type, e);
+      if (linked && conn && conn.open) return; // the direct link still works
+      retry(e.type === 'peer-unavailable' ? 'Player 1 is not reachable. Their game page must be open and on screen. Trying again.' : `Connection problem (${e.type}). Trying again.`);
+    });
     clearTimeout(timer); heartbeat();
   }
 

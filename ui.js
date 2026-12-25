@@ -38,7 +38,8 @@
     const out = [say(v.chosen[1 - v.seat] ? 'Your opponent is ready. Make your choices.' : 'Make your choices.'),
       ...group('Choose 1 empire', 'empire', o.empires, 1), ...group('Choose 1 hero', 'hero', o.heroes, 1), ...group('Choose 2 mountains', 'mountains', o.mountains, 2)];
     const ready = picked.empire.length === 1 && picked.hero.length === 1 && picked.mountains.length === 2;
-    return [...out, action('Confirm choices', ready, () => Session.act('setup', { empire: o.empires[picked.empire[0]].name, hero: o.heroes[picked.hero[0]].name, mountains: picked.mountains }))];
+    const missing = [picked.empire.length ? '' : '1 empire', picked.hero.length ? '' : '1 hero', picked.mountains.length < 2 ? `${2 - picked.mountains.length} mountain(s)` : ''].filter(Boolean);
+    return [...out, ...(ready ? [] : [say(`Still to choose: ${missing.join(', ')}.`)]), action('Confirm choices', ready, () => Session.act('setup', { empire: o.empires[picked.empire[0]].name, hero: o.heroes[picked.hero[0]].name, mountains: picked.mountains }))];
   }
   function draft(v) {
     const mine = v.turn === v.seat;
