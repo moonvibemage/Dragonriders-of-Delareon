@@ -1,11 +1,13 @@
 // Connection layer. Messages are {v, type, ...}: HELLO, WELCOME, REJECT, PING, PONG, END_GAME.
 // Game messages of later stages arrive through Net.onMessage.
 (() => {
-  const V = 1, TIMEOUT = 10000, RETRY = 2000, HOST_KEY = 'dod-host';
+  const V = 1, TIMEOUT = 30000, RETRY = 2000, HOST_KEY = 'dod-host';
   const rand = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
   const read = (store, k) => { try { return JSON.parse(store.getItem(k)); } catch { return null; } };
   const write = (store, k, v) => { try { v ? store.setItem(k, JSON.stringify(v)) : store.removeItem(k); } catch { /* storage blocked */ } };
-  let peer = null, conn = null, S = null, seen = 0, timer = null;
+  let peer = null, conn = null, S = null, seen = 0, timer = null, linked = false;
+  const options = () => (window.DOD_ICE && window.DOD_ICE.length ? { config: { iceServers: window.DOD_ICE } } : undefined);
+  const lost = () => (linked ? 'Lost the host. Trying again.' : 'Could not open a direct link to the host. Trying again.');
   const Net = { onStatus: () => {}, onMessage: () => {} };
   const status = (state, note = '') => {
     const detail = { state, note, role: S && S.role, code: S && `${S.room}.${S.key}` };
@@ -35,7 +37,7 @@
     if (c !== conn) return;
     conn = null;
     if (S.role === 'host') { c.close(); status('waiting', 'Player 2 lost the connection. Waiting for them to return.'); }
-    else retry('Lost the host. Trying again.');
+    else retry(lost());
   }
 
   function receive(c, m) {
@@ -47,7 +49,7 @@
       const old = conn; conn = c; seen = Date.now();
       if (old) { post(old, 'REJECT', { reason: 'You joined from another tab.' }); setTimeout(() => old.close(), 500); }
       const resumed = !!S.token;
-      S.token = S.token || rand();
+      S.token = S.token || (/^[0-9a-f]{24}$/.test(m.token) ? m.token : rand());
       write(sessionStorage, HOST_KEY, S);
       post(c, 'WELCOME', { token: S.token, resumed });
       return status('connected');
@@ -57,22 +59,23 @@
     if (m.type === 'PING') post(c, 'PONG');
     else if (m.type === 'END_GAME') stop('ended', 'The other player ended the game.');
     else if (m.type === 'REJECT' && S.role === 'guest') { teardown(); S = null; status('ended', String(m.reason)); }
-    else if (m.type === 'WELCOME' && S.role === 'guest') { S.token = m.token; write(localStorage, `dod-${S.room}`, m.token); status('connected'); }
+    else if (m.type === 'WELCOME' && S.role === 'guest') { linked = true; status('connected'); }
     else if (m.type !== 'PONG') Net.onMessage(m);
   }
   function wire(c) {
     c.on('data', m => receive(c, m));
     c.on('close', () => drop(c));
-    c.on('error', () => drop(c));
+    c.on('error', e => { console.warn(e); if (!c.open) drop(c); }); // an error on an open link is not a lost link
   }
   function heartbeat() {
-    if (conn && Date.now() - seen > TIMEOUT) return drop(conn);
-    if (S.role === 'guest' && Date.now() - seen > TIMEOUT) return retry('No answer from the host. Trying again.');
+    const silent = Date.now() - seen > TIMEOUT;
+    if (S.role === 'guest' && silent) return retry(lost());
+    if (conn && silent) drop(conn); // the host keeps its heartbeat running
     post(conn, 'PING');
     timer = setTimeout(heartbeat, 3000);
   }
   function openRoom() {
-    const me = peer = new Peer(S.room);
+    const me = peer = new Peer(S.room, options());
     me.on('open', () => { if (me === peer && !conn) status('waiting', 'Send Player 2 the invitation link.'); });
     me.on('connection', c => { if (me === peer) wire(c); });
     me.on('disconnected', () => { if (me === peer && !me.destroyed) me.reconnect(); });
@@ -81,11 +84,12 @@
     clearTimeout(timer); heartbeat();
   }
   function dial() {
-    const me = peer = new Peer();
+    const me = peer = new Peer(undefined, options());
+    linked = false;
     seen = Date.now();
     me.on('open', () => {
       if (me !== peer) return;
-      const c = conn = me.connect(S.room, { reliable: true, serialization: 'json' });
+      const c = conn = me.connect(S.room, { reliable: true }); // default format splits large messages
       wire(c);
       c.on('open', () => post(c, 'HELLO', { key: S.key, token: S.token }));
     });
@@ -101,7 +105,8 @@
   Net.join = code => {
     const [room, key] = String(code).trim().split('#join=').pop().split('.');
     if (!/^dod-[0-9a-f]{24}$/.test(room) || !/^[0-9a-f]{24}$/.test(key || '')) return status('idle', 'That code is incomplete. Paste the whole link or code.');
-    S = { role: 'guest', room, key, token: read(localStorage, `dod-${room}`) };
+    S = { role: 'guest', room, key, token: read(localStorage, `dod-${room}`) || rand() };
+    write(localStorage, `dod-${room}`, S.token);
     history.replaceState(null, '', `#join=${room}.${key}`);
     status('connecting'); dial();
   };
@@ -113,6 +118,13 @@
     else if (saved) Net.host(saved);
     else status('idle');
   };
+  // phones pause background tabs: on return, do not treat the pause as a lost link
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !S) return;
+    seen = Date.now();
+    if (peer && peer.disconnected && !peer.destroyed) peer.reconnect();
+    post(conn, 'PING');
+  });
   addEventListener('hashchange', () => location.reload());
   addEventListener('pagehide', teardown);
   addEventListener('pageshow', e => { if (e.persisted) location.reload(); });

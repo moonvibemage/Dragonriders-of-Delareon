@@ -230,7 +230,11 @@
     if (now !== context) { context = now; picked = {}; }
     render();
   });
-  addEventListener('net', ({ detail }) => { if (!detail.role) { view = null; context = ''; picked = {}; render(); } });
+  addEventListener('net', ({ detail }) => {
+    if (!detail.role) { view = null; context = ''; picked = {}; render(); }
+    else if (!view) board.replaceChildren(say(!window.Session || !window.Host ? 'A game file is missing or out of date. Upload all files again.'
+      : detail.state === 'connected' ? 'Connected. Loading setup…' : 'Waiting for the connection…'));
+  });
   addEventListener('refused', e => { error = e.detail; render(); });
   render();
 })();

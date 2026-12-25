@@ -1,6 +1,6 @@
 // Carries moves and views between the two seats: INIT, ACTION, VIEW, ERROR.
 (() => {
-  let role = null, n = Date.now();
+  let role = null, n = Date.now(), asking = null, got = false;
   const emit = (type, detail) => dispatchEvent(new CustomEvent(type, { detail }));
   async function push() {
     const mine = await Host.view(0);
@@ -10,9 +10,16 @@
   }
   addEventListener('net', ({ detail: d }) => {
     role = d.role || null;
-    if (role === 'host') Host.open(d.code.split('.')[0]).then(push);
+    if (role === 'host') Host.open(d.code.split('.')[0]).then(async () => {
+      if (d.state === 'connected') await Host.ensure(); // do not wait for the guest's request to start setup
+      await push();
+    });
     else if (!role) Host.clear();
-    if (role === 'guest' && d.state === 'connected') Net.send('INIT');
+    clearInterval(asking);
+    if (role === 'guest' && d.state === 'connected') { // ask again until the first view arrives
+      got = false; Net.send('INIT');
+      asking = setInterval(() => (got ? clearInterval(asking) : Net.send('INIT')), 3000);
+    }
   });
   Net.onMessage = async m => {
     if (role === 'host') {
@@ -22,7 +29,7 @@
       if (error) Net.send('ERROR', { n: m.n, message: error });
       return push(); // also resyncs the guest after a refused move
     }
-    if (m.type === 'VIEW') emit('view', m.view);
+    if (m.type === 'VIEW') { got = true; emit('view', m.view); }
     if (m.type === 'ERROR') emit('refused', String(m.message));
   };
   window.Session = {
