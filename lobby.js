@@ -1,9 +1,10 @@
 // Create/join controls and opponent status.
 (() => {
   const $ = id => document.getElementById(id);
-  const TEXT = { idle: 'No game yet', connecting: 'Connecting', waiting: 'Opponent offline', reconnecting: 'Reconnecting', connected: 'Opponent connected', ended: 'Game over' };
+  const TEXT = { idle: 'No game yet', connecting: 'Connecting', waiting: 'Opponent offline', reconnecting: 'Reconnecting', connected: 'Opponent connected', away: 'Opponent away', ended: 'Game over' };
   Net.onStatus = ({ state, note, role, code }) => {
     const playing = !!role;
+    $('resume').hidden = playing || !Net.lastGame();
     $('status').textContent = TEXT[state];
     $('status').dataset.state = state;
     $('note').textContent = note;
@@ -14,6 +15,7 @@
     $('seat').textContent = role ? `You are Player ${role === 'host' ? 1 : 2}` : '';
   };
   $('create').onclick = () => Net.host();
+  $('resume').onclick = () => Net.host(Net.lastGame());
   $('join').onclick = () => Net.join($('code').value);
   $('end').onclick = () => { if (confirm('End the game for both players?')) Net.end(); };
   $('copy').onclick = async () => {
