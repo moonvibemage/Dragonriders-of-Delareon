@@ -1,14 +1,20 @@
 // Connection layer. Messages are {v, type, ...}: HELLO, WELCOME, REJECT, PING, PONG, END_GAME.
 // Game messages of later stages arrive through Net.onMessage.
 (() => {
-  const V = 1, CONNECT = 30000, AWAY = 10000, DEAD = 45000, RETRY = 2000, HOST_KEY = 'dod-host';
+  const V = 1, CONNECT = 25000, AWAY = 10000, DEAD = 45000, RETRY = 2000, HOST_KEY = 'dod-host';
   const rand = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
   const read = (store, k) => { try { return JSON.parse(store.getItem(k)); } catch { return null; } };
   const write = (store, k, v) => { try { v ? store.setItem(k, JSON.stringify(v)) : store.removeItem(k); } catch { /* storage blocked */ } };
   let peer = null, conn = null, S = null, seen = 0, timer = null, linked = false, away = false, probe = null, lock = null;
   const saveHost = v => { write(sessionStorage, HOST_KEY, v); write(localStorage, HOST_KEY, v); }; // localStorage survives a closed tab
-  const options = () => (window.DOD_ICE && window.DOD_ICE.length ? { config: { iceServers: window.DOD_ICE } } : undefined);
-  const lost = () => (linked ? 'Lost the host. Trying again.' : 'Could not open a direct link to the host. Trying again.');
+  let tries = 0, ice = 'new', hiddenAt = 0;
+  const options = relay => (window.DOD_ICE && window.DOD_ICE.length ? { config: { iceServers: window.DOD_ICE, ...(relay && { iceTransportPolicy: 'relay' }) } } : undefined);
+  const lost = () => {
+    if (linked) return 'Lost the host. Trying again.';
+    if (!peer || !peer.open) return 'Cannot reach the PeerJS introduction service. Trying again.';
+    if (ice === 'new') return 'Player 1’s page did not answer. Ask them to bring the game on screen or reload it. Trying again.';
+    return `Player 1 answered, but no network route opened (${ice}). Trying again.`;
+  };
   const Net = { onStatus: () => {}, onMessage: () => {} };
   const status = (state, note = '') => {
     const detail = { state, note, role: S && S.role, code: S && `${S.room}.${S.key}` };
@@ -64,7 +70,7 @@
     if (m.type === 'PING') post(c, 'PONG');
     else if (m.type === 'END_GAME') stop('ended', 'The other player ended the game.');
     else if (m.type === 'REJECT' && S.role === 'guest') { teardown(); S = null; status('ended', String(m.reason)); }
-    else if (m.type === 'WELCOME' && S.role === 'guest') { linked = true; status('connected'); }
+    else if (m.type === 'WELCOME' && S.role === 'guest') { linked = true; tries = 0; status('connected'); }
     else if (m.type !== 'PONG') Net.onMessage(m);
   }
   function wire(c) {
@@ -93,13 +99,14 @@
     clearTimeout(timer); heartbeat();
   }
   function dial() {
-    const me = peer = new Peer(undefined, options());
-    linked = false;
+    const me = peer = new Peer(undefined, options(tries++ % 2 === 1));
+    linked = false; ice = 'new';
     seen = Date.now();
     me.on('open', () => {
-      if (me !== peer) return;
+      if (me !== peer || conn) return;
       const c = conn = me.connect(S.room, { reliable: true }); // default format splits large messages
       wire(c);
+      c.on('iceStateChanged', state => { if (c === conn) ice = state; });
       c.on('open', () => post(c, 'HELLO', { key: S.key, token: S.token }));
     });
     me.on('disconnected', () => { if (me === peer) resignal(); });
@@ -138,6 +145,9 @@
     if (!S || document.visibilityState !== 'visible') return;
     seen = Date.now();
     keepAwake();
+    const away_ms = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    if (away_ms > 3000 && !(conn && conn.open && linked)) { teardown(); return S.role === 'host' ? openRoom() : dial(); } // start afresh
     if (!peer) { clearTimeout(timer); return S.role === 'host' ? openRoom() : dial(); } // skip the retry delay
     resignal();
     post(conn, 'PING');
@@ -151,9 +161,9 @@
   async function keepAwake() { // stops the screen from sleeping during a game, where supported
     try { if (navigator.wakeLock && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen'); } catch { /* not allowed */ }
   }
-  document.addEventListener('visibilitychange', resume);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hiddenAt = Date.now(); else resume(); });
   document.addEventListener('click', () => { if (S) keepAwake(); });
-  addEventListener('online', resume);
+  addEventListener('online', () => { hiddenAt = 1; resume(); }); // new network: register afresh
   addEventListener('focus', resume);
   Net.lastGame = () => read(localStorage, HOST_KEY);
   addEventListener('hashchange', () => location.reload());
