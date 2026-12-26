@@ -4,9 +4,9 @@ body{margin:0;background:var(--night);color:var(--parchment);font:16px/1.45 Aleg
 header{text-align:center}
 #logo{height:clamp(90px,18vh,180px);width:auto;max-width:100%;object-fit:contain}
 #phases{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:4px 8px 8px}
-#phases span{position:relative;margin-bottom:18px;padding:6px 16px;background:var(--wood);color:var(--parchment);border:1px solid var(--gold);font:600 14px Cinzel,Georgia,serif;}
-#phases span[aria-current=step]{background:var(--gold);color:var(--night)}
-#phases span[aria-current=step]::after{content:"";position:absolute;left:50%;top:calc(100% + 5px);translate:-50% 0;border:9px solid transparent;border-top:0;border-bottom:12px solid var(--sapphire)}
+#phases button{position:relative;margin-bottom:18px;padding:6px 16px;background:var(--wood);color:var(--parchment);border:1px solid var(--gold);font:600 14px Cinzel,Georgia,serif;}
+#phases button[aria-current=step]{background:var(--gold);color:var(--night)}
+#phases button[aria-current=step]::after{content:"";position:absolute;left:50%;top:calc(100% + 5px);translate:-50% 0;border:9px solid transparent;border-top:0;border-bottom:12px solid var(--sapphire)}
 #board{max-width:1400px;margin:auto;padding:0 12px 32px}
 h2{font:600 17px Cinzel,Georgia,serif;color:var(--gold);margin:18px 0 8px}
 .row{display:flex;flex-wrap:wrap;gap:12px}
@@ -45,3 +45,11 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .drawn{animation:draw .4s both}
 @keyframes draw{from{opacity:0;translate:0 -30px}}
 @media (prefers-reduced-motion:reduce){.drawn{animation:none}}
+#phases button{cursor:pointer}
+#phases button:disabled{cursor:default}
+#phases button[aria-pressed=true]{outline:3px solid var(--sapphire)}
+.zone{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.zone>.mid{flex:1}
+.slots{display:flex;gap:8px;margin-left:auto}
+.slot{display:grid;justify-items:center;align-content:start;gap:4px;width:calc(var(--h)*.5 + 10px);min-height:calc(var(--h)*.75);padding:4px;border:1px dashed var(--gold);font-size:13px;text-align:center}
+.slot .card{height:calc(var(--h)*.6)}

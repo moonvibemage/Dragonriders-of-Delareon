@@ -1210,7 +1210,11 @@ function declareAttack(c, o) {
   if (classId) p.discard.push(fromHand(p, classId));
   mana = mana.map(x => fromHand(p, x.id));
   if (o.type === 'breath') { p.burn.push(...u.breath); u.breath = []; u.extraCharge = 0; } else p.discard.push(...mana);
-  if (!c.turn.drew.includes(o.target.unit)) { drawCards(c, def, Math.max(0, o.target.unit.reflexes - (c.turn.haste || 0)), o.defenderDraw); c.turn.drew.push(o.target.unit); }
+  if (!c.turn.drew.includes(o.target.unit)) {
+    const n = Math.max(0, o.target.unit.reflexes - (c.turn.haste || 0));
+    if (o.defenderDraw === 'manual') c.turn.reflex = { seat: foe, left: n }; else drawCards(c, def, n, o.defenderDraw);
+    c.turn.drew.push(o.target.unit);
+  }
   c.turn[slot] = true; c.turn.acted = true;
   c.attack = { ...o, manaTotal, clashes: [], successes: 0 };
   if (has(u, 'Ginsilvin') && o.type === 'melee' && !c.turn.shown) { c.turn.shown = true; return def.hand.find(x => x.id === o.show) || def.hand[0] || null; }
@@ -1353,7 +1357,7 @@ function resolveDamage(c, opts = {}) {
       const body = bodyOf(t), alive = body.health > 0;
       body.health -= dealt;
       if (alive && body.health <= 0 && t.who === 'dragon') c.killed[c.active] += 1;
-      log.push({ target: t, element: inst.element, amount, dealt });
+      log.push({ target: t, element: inst.element, amount, dealt, max: isMax });
       if (dealt && at.type === 'melee' && inst.element === 'melee') {
         meleeDealt = true;
         if (dragonRank(t.unit, 'searingpresence') && distance(u, t.unit) === 0) seared.add(t.unit);
