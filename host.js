@@ -53,7 +53,7 @@
     return { stage: 'setup', rev: 1, last: [0, 0], offers: [a, b], choices: [null, null] };
   };
   const buildGame = (choices, decks) => newGame(choices.map((c, i) => setupPlayer({ ...c, deck: decks[i] }, rng)), rng);
-  const reset = s => Object.assign(s, { ready: [false, false], orders: [null, null], defend: [false, false], raids: [null, null], raidCard: [null, null], combat: null, fights: [], hold: null, chase: [undefined, undefined] });
+  const reset = s => Object.assign(s, { ready: [false, false], orders: [null, null], defend: [false, false], raids: [null, null], raidCard: [null, null], combat: null, structs: null, step: null, aim: null, peek: [null, null], fights: [], hold: null, chase: [undefined, undefined] });
   const advance = s => { nextPhase(s.game, rng); reset(s); if (s.game.phase === 'combat') begin(s); };
   const at = (g, seat, loc) => g.players[seat].dragons.filter(d => d.location === loc && d.health > 0);
   function begin(s) {
@@ -62,7 +62,7 @@
     nextFight(s);
   }
   function nextFight(s) {
-    s.combat = null; s.hold = null; s.chase = [undefined, undefined];
+    s.combat = null; s.step = null; s.hold = null; s.chase = [undefined, undefined];
     while (s.fights.length && s.game.winner === null) {
       const where = s.fights.shift(), m = where.match(/Player (\d)/);
       const sides = m ? empireCombat(s.game, 2 - Number(m[1])) : [at(s.game, 0, where), at(s.game, 1, where)];
@@ -70,7 +70,7 @@
     }
     // location rewards that need no choice
     const g = s.game, loc = g.locations;
-    [0, 1].forEach(i => { const u = at(g, i, 'mountain')[0]; if (u && !g.claimed[`${i}:mountain`]) mountainReward(g, i, u); });
+    [g.first, 1 - g.first].forEach(i => { const u = at(g, i, 'mountain')[0]; if (u && !g.claimed[`${i}:mountain`]) mountainReward(g, i, u); });
     if (loc.explore.id === 'academia') resolveAcademia(g, [0, 1].map(i => ({ player: i, unit: at(g, i, 'explore')[0] })).filter(e => e.unit));
   }
   // close a combat when it was fled or one side is gone
@@ -81,7 +81,7 @@
     nextFight(s);
   }
   const fighting = fn => (s, seat, a) => { need(s.combat && s.game.winner === null, 'There is no fight now'); fn(s.combat, seat, a, s); check(s); };
-  const turn = fn => fighting((c, seat, a, s) => { need(c.active === seat && !c.flee, 'It is not your turn'); fn(c, seat, a, s); });
+  const turn = fn => fighting((c, seat, a, s) => { need(c.active === seat && !c.flee, 'It is not your turn'); need(!(c.unit && c.turn.left), 'Draw your cards first'); fn(c, seat, a, s); });
   const inHand = (s, seat, id) => { const x = s.game.players[seat].hand.find(y => y.id === str(id)); need(x && !x.mana, 'Choose a battle card from your hand'); return x.id; };
   function explore(s) { // both riders' raid cards are revealed together
     const here = [0, 1].filter(i => s.raids[i] && s.game.locations.explore.id !== 'academia' && s.raids[i].unit.location === 'explore');
@@ -89,10 +89,10 @@
     const waiting = [0, 1].some(i => !here.includes(i) && !s.ready[i] && at(s.game, i, 'explore').some(u => u.hero));
     if (waiting || !here.every(i => s.raidCard[i])) return;
     resolveExploreRaid(s.game, here.map(i => {
-      const { card, color } = s.raidCard[i], unit = s.raids[i].unit, held = s.game.players[i].hand.find(x => x.id === card);
+      const { card, color, pick, lane } = s.raidCard[i], unit = s.raids[i].unit, held = s.game.players[i].hand.find(x => x.id === card);
       const table = s.game.locations.explore.rewards, v = raidValue({ unit, card: held });
       const row = table[Math.min(v, Math.max(...Object.keys(table).map(Number)))] || {};
-      return { player: i, unit, card, colors: Array(row.essence || 0).fill(color), lanes: Array(row.picks || 0).fill(row.lanes && row.lanes[row.lanes.length - 1]) };
+      return { player: i, unit, card, pick, colors: Array(row.either && pick === 'symbol' ? 0 : row.essence || 0).fill(color), lanes: Array(row.picks || 0).fill(row.lanes && (row.lanes.includes(lane) ? lane : row.lanes[0])) };
     }), rng);
     here.forEach(i => { s.raids[i] = null; s.raidCard[i] = null; });
   }
@@ -105,15 +105,97 @@
     advance(s);
   };
   const attacked = (g, seat) => g.players[1 - seat].dragons.some(d => d.location === 'attack');
+  // ---- Battle log: written from what actually changed, using public information only ----
+  const who = i => `Player ${i + 1}`;
+  const WORDS = { ability: 'used an ability', drawOne: 'drew a card', draw: 'started a turn', charge: 'charged the breath', flee: 'declared flee', endTurn: 'ended the turn', endAttack: 'ended the attack', heroTalent: 'used a hero talent', dragonTalent: 'used a dragon talent' };
+  function journal(was, s, seat, name, a) {
+    const out = [], c = s.combat || was.combat, g = s.game;
+    if (WORDS[name]) out.push(`${who(seat)} ${WORDS[name]}.`);
+    if (name === 'effect') out.push(`${who(seat)} played ${was.game.players[seat].hand.find(x => x.id === a.card).name} as an effect.`);
+    if (name === 'attack') out.push(`${who(seat)}: ${c.unit.name} makes a ${a.type} attack on ${a.who === 'hero' ? c.attack.target.unit.hero.name : c.attack.target.unit.name}.`);
+    if (name === 'card' && s.hold) out.push(`${who(seat)} played an attack card face down.`);
+    const k = s.combat && s.combat.attack && s.combat.attack.clashes, before = was.combat && was.combat.attack ? was.combat.attack.clashes.length : 0;
+    if (k && k.length > before) {
+      const x = k[k.length - 1], type = s.combat.attack.type;
+      const show = (side, attacking) => { if (!side) return 'no card'; const p = clashScore(side, type, attacking); return `${side.card.name} (power ${p}, bonus ${p - side.card.power >= 0 ? '+' : ''}${p - side.card.power})`; };
+      out.push(`Revealed: attack ${show(x.att, true)} against defence ${show(x.def, false)}. ${resolveClash(x.att, x.def, type).winner === 'attacker' ? 'The attack succeeds.' : 'The defence holds.'}`);
+    }
+    if (s.log !== was.log && JSON.stringify(s.log) !== JSON.stringify(was.log)) out.push(...(s.log || []).filter(l => !l.includes(' won the ')));
+    g.players.forEach((p, i) => {
+      const old = was.game.players[i], left = old.discard.map(x => x.id);
+      const gone = p.discard.filter(x => { const n = left.indexOf(x.id); if (n < 0) return true; left.splice(n, 1); return false; });
+      if (p.deck.length > old.deck.length && p.discard.length < old.discard.length) out.push(`${who(i)}’s deck was reshuffled.`);
+      if (gone.length) out.push(`${who(i)} discarded: ${gone.map(x => x.name).join(', ')}.`);
+      old.dragons.forEach((d, n) => {
+        const now = p.dragons.find(x => x.name === d.name);
+        if (!now) return out.push(`${d.name} died.`);
+        if (now.health < d.health) out.push(`${d.name} lost ${d.health - now.health} health (${who(seat)}: ${name}).`);
+        if (now.stamina < d.stamina) out.push(`${d.name} lost ${d.stamina - now.stamina} stamina (${p.deck.length > old.deck.length && p.discard.length < old.discard.length ? 'deck reshuffled' : was.combat && (!s.combat || s.where !== was.where) ? 'end of combat' : name}).`);
+        if (d.hero && (!now.hero || now.hero.health < d.hero.health)) out.push(`${d.hero.name} ${now.hero ? `lost ${d.hero.health - now.hero.health} health` : 'died'} (${who(seat)}: ${name}).`);
+      });
+    });
+    s.journal = [...(s.journal || []), ...out].slice(-100);
+  }
+
+  function finishAttack(c, s) {
+    const { att, def } = s.structs; s.structs = null;
+    const r = endAttack(c, { chooseAttacker: () => att.shift() || [], chooseDefender: () => def.shift() || [] });
+    s.log = r.revealed.length ? [`Revealed as damage: ${r.revealed.map(x => x.name).join(', ')}.`] : [];
+    if (c.pending) { s.picks = []; s.boil = undefined; s.step = (r.spreadLimit && r.spreadOptions.length) || dragonRank(c.unit, 'bloodboil') ? 'spread' : 'resist'; }
+  }
+  const drawEngine = draw; // FLOW.draw shadows the engine's name
   const FLOW = {
+    heroTalent: fighting((c, seat, a) => useHeroTalent(c, seat, dragon(c.game, seat, a.dragon), { card: str(a.card), take: a.take, burnItem: a.burnItem })),
+    dragonTalent: fighting((c, seat, a) => useTalent(c, seat, dragon(c.game, seat, a.dragon), { card: a.card === undefined ? undefined : str(a.card), clash: c.attack ? c.attack.clashes.length - 1 : 0 })),
     done(s, seat) {
       need(s.stage === 'play' && ['kingdom', 'combat', 'levelup'].includes(s.game.phase) && s.game.winner === null, 'Not now');
-      need(!s.combat && !s.raids[seat], 'Finish your fight or raid first');
+      need(!s.combat && !s.raids[seat] && !s.aim, 'Finish your fight or raid first');
       s.ready[seat] = true;
       if (s.game.phase === 'combat') explore(s);
       if (s.ready.every(Boolean)) advance(s);
     },
-    draw: turn((c, seat, a) => beginTurn(c, dragon(c.game, seat, a.dragon), one(a.from, ['deck', 'mana']))),
+    draw: turn((c, seat, a) => { need(!c.unit, 'Turn already started'); beginTurn(c, dragon(c.game, seat, a.dragon), 'manual'); }),
+    drawOne: fighting((c, seat, a) => {
+      need(c.active === seat && c.unit && c.turn.left, 'Nothing to draw');
+      const p = c.game.players[seat], card = drawEngine(p, one(a.from, ['deck', 'mana']), rng);
+      if (card) { p.hand.push(card); c.turn.command.push(card.id); }
+      c.turn.left = card ? c.turn.left - 1 : 0;
+    }),
+    ability: fighting((c, seat, a) => {
+      const u = dragon(c.game, seat, a.dragon), id = str(a.slug), info = ABILITIES.find(x => x.id === id);
+      const own = [...(u.abilities || []), ...((u.hero && u.hero.abilities) || [])].find(x => x.id === id);
+      need(info && own, 'Not learned');
+      const t = a.target === undefined ? null : dragon(c.game, a.own ? seat : 1 - seat, a.target);
+      const who = a.who === 'hero' ? 'hero' : 'dragon', card = a.card === undefined ? undefined : str(a.card), mana = list(a.mana);
+      const hit = t ? [{ unit: t, who, amount: info.heal && info.heal[own.level - 1] }] : [], delta = a.delta === -1 ? -1 : 1;
+      if (info.dragon) return useDragonAbility(c, seat, u, id.slice(14), { dragonCard: card, card, mana, delta, target: t, targets: hit });
+      need(c.active === seat && c.unit === u, 'Only on your turn');
+      castAbility(c, id.slice(8), { classCard: card, mana, target: t && { unit: t, who }, targets: info.type === 'windwall' ? [t] : hit,
+        clashes: c.attack ? c.attack.clashes.map((_, i) => i).slice(0, own.level) : [] });
+    }),
+    spread: turn((c, seat, a, s) => {
+      need(s.step === 'spread' && c.pending, 'No targets to choose');
+      s.picks = (Array.isArray(a.picks) ? a.picks : []).map(i => int(i, 9));
+      need(s.picks.length <= c.pending.spreadLimit, 'Too many targets');
+      s.boil = a.boil === undefined ? undefined : str(a.boil); s.step = 'resist';
+    }),
+    resist: fighting((c, seat, a, s) => {
+      need(s.step === 'resist' && c.pending && seat !== c.active, 'Not your choice');
+      const guard = c.game.players[seat].deck.slice(0, c.pending.instances.length).map(x => x.name);
+      const hits = resolveDamage(c, { spread: s.picks.map(i => c.pending.spreadOptions[i]), bloodBoil: s.boil, resist: a.resist !== false, bond: !!a.bond }).damage;
+      s.step = null;
+      s.log = [a.resist === false ? 'The defender did not resist.' : `Revealed to resist: ${guard.join(', ')}.`, ...(a.bond ? ['A bond token combined the resistances.'] : []),
+        ...hits.map(d => `${d.target.who === 'hero' && d.target.unit.hero ? d.target.unit.hero.name : d.target.unit.name} takes ${d.dealt} ${d.element} damage (${d.amount} dealt, ${d.amount - d.dealt} resisted).`)];
+    }),
+    aim(s, seat, a) {
+      const m = s.aim; need(m && seat !== m.seat && Array.isArray(a.targets), 'Nothing to aim');
+      const g = s.game, targets = a.targets.map(i => dragon(g, m.seat, i));
+      need(targets.every(t => t.location === 'attack'), 'Aim at a raiding dragon');
+      const out = empireRaid(g, m.seat, dragon(g, m.seat, m.unit), m.duration, targets, { rng });
+      s.log = out.shots.map(x => `Ballista reveals ${x.ammoCard || 'nothing'}: ${x.melee + (x.elemental || 0)} damage.`);
+      s.raids[m.seat] = out.raid; s.aim = null;
+    },
+    peek(s, seat, a) { phase(s.game, 'combat'); need(!s.combat && at(s.game, seat, 'seek').length && !s.game.claimed[`${seat}:seek`] && s.game.locations.seek.reward.reorder, 'Nothing to look at'); s.peek = s.peek || [null, null]; s.peek[seat] = s.peek[seat] || one(a.lane, LANES); },
     altitude: turn((c, seat, a) => changeAltitude(c, one(a.delta, [1, -1]))),
     charge: turn((c, seat, a) => charge(c, list(a.cards))),
     effect: fighting((c, seat, a) => playEffect(c, seat, str(a.card), { delta: a.delta === -1 ? -1 : 1 })),
@@ -124,17 +206,37 @@
       s.log = [];
     }),
     card: fighting((c, seat, a, s) => { // attacker commits face down, defender answers or skips
-      need(c.attack, 'No attack is running');
+      need(c.attack && !s.structs, 'No attack is running');
       if (seat === c.active) { need(!s.hold, 'Your card is already down'); need(c.attack.clashes.length < maxSuccess(c) && c.attack.successes < maxSuccess(c), 'No more attack cards'); s.hold = inHand(s, seat, a.card); return; }
       need(s.hold, 'Wait for the attacker');
       const r = clash(c, s.hold, a.card === null ? null : inHand(s, seat, a.card));
       s.log.push(`${r.winner === 'attacker' ? 'Attacker' : 'Defender'} won the clash (${r.reason}).`); s.hold = null;
     }),
     endAttack: turn((c, seat, a, s) => {
-      need(c.attack && !s.hold, 'No attack to end');
-      endAttack(c);
-      if (c.pending) resolveDamage(c, {}).damage.forEach(d => s.log.push(`${d.dealt} ${d.element} damage to ${d.target.who === 'hero' ? d.target.unit.hero.name : d.target.unit.name}.`));
+      need(c.attack && !s.hold && !s.structs, 'No attack to end');
+      // structures that are ready: the attacker targets first, then the defender
+      const queue = [['att', c.active], ['def', 1 - c.active]].flatMap(([key, i]) => c.game.players[i].structures.flatMap(st => {
+        const d = STRUCTURES.find(x => x.id === st.id), eligible = c.attack.clashes.map((k, n) => (k[key] ? n : -1)).filter(n => n >= 0);
+        return d && d.kind === 'bonus' && structureReady(st, c.game.players[i].played) && d.bonus !== (key === 'att' ? 'shield' : 'sword') && eligible.length
+          ? [{ seat: i, key, name: d.name, level: st.level, eligible }] : [];
+      }));
+      s.structs = { queue, att: [], def: [] };
+      if (!queue.length) finishAttack(c, s);
     }),
+    structure: fighting((c, seat, a, s) => {
+      const q = s.structs && s.structs.queue[0];
+      need(q && q.seat === seat && Array.isArray(a.picks), 'Not your structure');
+      const picks = [...new Set(a.picks)];
+      need(picks.length <= q.level && picks.every(n => q.eligible.includes(n)), 'Illegal targets');
+      s.structs[q.key].push(picks); s.structs.queue.shift();
+      s.log = [`Player ${seat + 1} uses ${q.name} on ${picks.length} card(s).`];
+      if (!s.structs.queue.length) finishAttack(c, s);
+    }),
+    exploreBuy(s, seat, a) {
+      phase(s.game, 'combat'); need(!s.combat && !s.raids[seat] && !s.ready[seat], 'You cannot buy now');
+      exploreBuy(s.game, seat, dragon(s.game, seat, a.dragon), one(a.lane, LANES), { pay: pay(a.pay) });
+      s.log = [`Player ${seat + 1} bought from the ${a.lane} deck while exploring.`];
+    },
     endTurn: turn(c => { need(c.unit, 'Draw first'); endTurn(c); }),
     flee: turn(c => declareFlee(c)),
     pursue: fighting((c, seat, a) => { need(seat !== c.active && Array.isArray(a.units), 'Not your choice'); choosePursuers(c, a.units.map(i => dragon(c.game, seat, i))); }),
@@ -146,11 +248,15 @@
       const out = fleeClash(c, side(c.active), side(1 - c.active));
       s.log = [out ? `The chase ends: ${out}.` : 'Ride clash resolved.']; s.chase = [undefined, undefined];
     }),
-    seek(s, seat, a) { phase(s.game, 'combat'); need(!s.combat, 'Finish the fights first'); seekReward(s.game, seat, dragon(s.game, seat, a.dragon)); },
+    seek(s, seat, a) { phase(s.game, 'combat'); need(!s.combat, 'Finish the fights first'); const lane = s.peek && s.peek[seat]; seekReward(s.game, seat, dragon(s.game, seat, a.dragon), lane ? { lane, order: a.order } : {}); },
     raid(s, seat, a) {
       phase(s.game, 'combat'); need(!s.combat && !s.raids[seat] && !s.ready[seat], 'You cannot raid now');
       const g = s.game, unit = dragon(g, seat, a.dragon);
-      if (unit.location === 'attack') {
+      need(!s.aim, 'Ballistas are being aimed');
+      if (unit.location === 'attack' && g.players[1 - seat].ballistas.length) {
+        need(unit.raided !== g.round, 'Already raided');
+        s.aim = { seat, unit: int(a.dragon, 2), duration: int(a.duration, 4) };
+      } else if (unit.location === 'attack') {
         const out = empireRaid(g, seat, unit, int(a.duration, 4), g.players[1 - seat].ballistas.map(() => unit), { rng });
         out.shots.forEach(x => s.log.push(`Ballista hit for ${x.melee + (x.elemental || 0)}.`));
         s.raids[seat] = out.raid;
@@ -160,7 +266,7 @@
       phase(s.game, 'combat'); const c = s.raids[seat]; need(c, 'You are not raiding');
       const card = inHand(s, seat, a.card), color = one(a.color, COLORS);
       if (c.unit.location === 'attack') { s.log.push(`Raid result ${finishEmpireRaid(c, { card, essence: color, egg: color })}.`); s.raids[seat] = null; }
-      else { s.raidCard[seat] = { card, color }; explore(s); }
+      else { s.raidCard[seat] = { card, color, pick: a.pick === 'symbol' ? 'symbol' : 'resource', lane: a.lane }; explore(s); }
     },
     restart(s, seat) {
       need(s.stage === 'play', 'No game to restart');
@@ -237,7 +343,12 @@
     const g = state.game;
     return structuredClone({
       ready: state.ready || [false, false], submitted: (state.orders || [null, null]).map(Boolean), defend: state.defend || [false, false],
-      log: state.log || [], raiding: !!(state.raids && state.raids[seat]), sentRaid: !!(state.raidCard && state.raidCard[seat]), fight: fight(state, seat),
+      log: state.log || [], journal: state.journal || [], raiding: !!(state.raids && state.raids[seat]), sentRaid: !!(state.raidCard && state.raidCard[seat]), fight: fight(state, seat),
+      step: state.combat && state.combat.pending ? { at: state.step, limit: state.combat.pending.spreadLimit, options: state.combat.pending.spreadOptions.map(o => (o.who === 'hero' ? o.unit.hero.name : o.unit.name)) } : null,
+      structs: (state.structs && state.structs.queue[0]) || null,
+      left: (state.combat && state.combat.unit && state.combat.turn.left) || 0,
+      aim: state.aim ? { seat: state.aim.seat } : null,
+      peek: state.peek && state.peek[seat] && !g.claimed[`${seat}:seek`] ? peekLane(g, state.peek[seat]) : null,
       ...head, ...take(g, 'phase round first dominance winner locations claimed'),
       buy: take(g.buy, 'turn first step done note'),
       market: Object.fromEntries(LANES.map(n => [n, { slots: g.market[n].slots, pileTop: laneItem(g.market[n], 3), pileCount: g.market[n].pile.length, deckCount: g.market[n].deck.length }])),
@@ -279,11 +390,12 @@
         if (Object.hasOwn(FLOW, name)) FLOW[name](next, seat, a);
         else {
           need(next.stage === 'play', 'Setup is not finished');
-          need(!(next.game.phase === 'kingdom' && next.ready[seat]), 'You already finished this phase');
+          need(!(['kingdom', 'levelup'].includes(next.game.phase) && next.ready[seat]), 'You already finished this phase');
           ACTIONS[name](next.game, seat, a);
           if (next.game.phase === 'buy' && next.game.buy.done) advance(next);
         }
         [next.combat, ...(next.raids || [])].filter(Boolean).forEach(c => { delete c.rng; });
+        if (next.stage === 'play' && state.stage === 'play') journal(state, next, seat, name, a);
         next.rev += 1; next.last[seat] = n; state = next;
       } catch (e) { return e.constructor === Error ? e.message : 'Move not allowed'; }
       await save();

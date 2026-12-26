@@ -37,3 +37,11 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .tile svg{height:24px;width:auto;max-width:90px;vertical-align:middle}
 .off{color:#ff5a3c}
 .error{position:sticky;top:0;z-index:20;margin:0;padding:8px;text-align:center;background:#7d1d0c}
+.mid{justify-content:center;margin:8px 0}
+.played{min-height:calc(var(--h)*.7);align-items:center;border-block:1px solid var(--gold)}
+.played .card{height:calc(var(--h)*.7)}
+.down{padding:8px;border:1px dashed var(--gold)}
+.log{height:6.2em;overflow-y:auto;margin:8px auto;max-width:700px;padding:4px 10px;background:var(--wood);border:1px solid var(--gold);font-size:14px}
+.drawn{animation:draw .4s both}
+@keyframes draw{from{opacity:0;translate:0 -30px}}
+@media (prefers-reduced-motion:reduce){.drawn{animation:none}}

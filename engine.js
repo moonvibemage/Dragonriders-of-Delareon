@@ -147,20 +147,21 @@ const HEROES = [
 const START = { hero: { health: 4, command: 2, ride: 2, raid: 2 }, dragon: { health: 6, reflexes: 2, stamina: 4 } };
 // Each step offers 3 cards. Both players see the same 3 and take turns choosing one; the third is left over.
 const DRAFT_STEPS = [
-  { power: 1, classes: ['dragon'] }, { power: 2, classes: ['dragon'] },
-  ...Array(4).fill({ power: 1, classes: ['knight', 'mage', 'zealot'] }),
-  ...Array(3).fill({ power: 2, classes: ['knight', 'mage', 'zealot'] }),
+  { power: 1, classes: ['dragon'] },
+  ...Array(3).fill({ power: 1, classes: ['knight', 'mage', 'zealot'] }),
+  ...Array(2).fill({ power: 2, classes: ['knight', 'mage', 'zealot'] }),
 ];
 // choose = [fnPlayer0, fnPlayer1]; each fn(options, picksSoFar) returns an index into options.
-// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), and the player who picks first alternates each step.
+// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), a random player picks first, then it alternates each step.
 function runDraft(rng, choose) {
   const used = new Set(), picks = [[], []], log = [];
+  const start = rng() < 0.5 ? 0 : 1;
   DRAFT_STEPS.forEach((st, i) => {
     const pool = CARDS.filter(c => c.power === st.power && st.classes.includes(c.cls) && !used.has(c.id));
     const left = shuffle(pool, rng).slice(0, 3);
     left.forEach(c => used.add(c.id));
     const offered = left.map(c => `${c.name} (${c.cls})`), took = [];
-    (i % 2 === 0 ? [0, 1] : [1, 0]).forEach(p => {
+    [(start + i) % 2, (start + i + 1) % 2].forEach(p => {
       const c = left.splice(choose[p](left, picks[p]), 1)[0];
       picks[p].push(c); took.push([p, `${c.name} (${c.cls})`]);
     });
@@ -328,7 +329,7 @@ function resolveClash(att, def, kind) {
   if (!att) return { winner: 'defender', reason: 'attacker declined' };
   if (!def) return { winner: 'attacker', reason: 'defender declined' };
   const a = clashScore(att, kind, true), d = clashScore(def, kind, false);
-  if (a !== d) return { winner: a > d ? 'attacker' : 'defender', reason: `score ${a} vs ${d}` };
+  if (a !== d) return { winner: a > d ? 'attacker' : 'defender', reason: `power ${a} vs ${d}` };
   const order = TIE_ORDER[kind];
   if (order) {
     const ra = order.indexOf(att.role), rd = order.indexOf(def.role);
@@ -721,8 +722,10 @@ function returnEggs(game, rng = Math.random) {
   game.players.forEach(p => p.spentEggs.splice(0).forEach(([color, egg]) => { game.eggSupply[color] = shuffle(game.eggSupply[color].concat([egg]), rng); }));
 }
 function newGame(players, rng = Math.random) {
+  const drafted = new Set(players.flatMap(p => p.deck.map(c => c.id))); // drafted cards are not for sale
   players.forEach(collectResources); // round 1 mountain gains
   return { eggSupply: newEggSupply(players, rng), locations: null, claimed: {}, players, market: newMarket(rng, { // the starting heroes are not for sale
+    dragon: CARDS.filter(c => c.cls === 'dragon' && !drafted.has(c.id)), class: CARDS.filter(c => c.cls !== 'dragon' && !drafted.has(c.id)),
     hero: HEROES.filter(h => !players.some(p => p.dragons.some(d => d.hero && d.hero.name === h.name))).map(h => ({ ...h, kind: 'hero' })) }), round: 1, phase: 'kingdom', first: 0, dominance: 0, gigantic: [], winner: null };
 }
 
@@ -896,7 +899,7 @@ function resolveAcademia(game, entries) {
     claimant(game, e.player, e.unit, 'explore');
     if (e.unit.explored === game.round) throw new Error('This unit bought a card instead');
   });
-  [...entries].sort((a, b) => a.player - b.player).forEach(e => {
+  [...entries].sort((a, b) => (a.player === game.first ? -1 : b.player === game.first ? 1 : 0)).forEach(e => {
     const p = game.players[e.player];
     const deck = game.market.ability.deck; // free top card; player 0 draws first if both are there
     if (deck.length) acquire(p, deck.shift());
@@ -996,8 +999,7 @@ function startCombat(game, entrants) {
     return { score: command + (deck[0] && !deck[0].mana ? deck[0].power : 0), card: deck[0], deck: deck.slice(1) };
   });
   startTurn(game.players[0], game.players[1]);
-  game.first = compareSides(sides[0], sides[1], TIE_ORDER.melee, 'red') >= 0 ? 0 : 1;
-  return game.first;
+  return compareSides(sides[0], sides[1], TIE_ORDER.melee, 'red') >= 0 ? 0 : 1; // game.first is the round starter, not this
 }
 // A dead dragon or hero: abilities return to the ability deck; wielded items leave the game with the hero.
 function returnAbilities(game, who, rng) {
@@ -1096,6 +1098,7 @@ function nextPhase(game, rng = Math.random) {
     if (game.round >= 10 && game.winner === null) game.winner = game.dominance > 0 ? 0 : game.dominance < 0 ? 1 : 'draw';
     if (game.winner !== null) return game;
     game.round += 1;
+    game.first = 1 - game.first; // the other player acts first next round
     game.players.forEach(p => p.dragons.forEach(d => { d.talentRide = 0; })); // Shyvie lasts one round
   }
   game.phase = PHASES[(PHASES.indexOf(game.phase) + 1) % PHASES.length];
@@ -1143,7 +1146,9 @@ function beginTurn(c, unit, from = 'deck') {
   c.entrants.flat().forEach(u => { u.fx = {}; });
   c.entrants.flat().forEach(u => { if (u.windWall && u.windWall.by === c.active) u.windWall = null; });
   const hand = c.game.players[c.active].hand, before = hand.length;
-  drawCards(c, c.game.players[c.active], unit.hero ? unit.hero.command : 1, from);
+  const count = unit.hero ? unit.hero.command : 1;
+  if (from === 'manual') { c.turn.left = count; c.turn.command = []; return; } // drawn one at a time
+  drawCards(c, c.game.players[c.active], count, from);
   c.turn.command = hand.slice(before).map(x => x.id);
 }
 function changeAltitude(c, delta) {
