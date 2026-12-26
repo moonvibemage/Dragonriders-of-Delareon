@@ -3,7 +3,7 @@
   const PHASE_LIST = ['setup', ...PHASES];
   const LABELS = { setup: 'Setup', kingdom: 'Kingdom', buy: 'Buy', fly: 'Fly', combat: 'Combat', levelup: 'Level up' };
   const nav = document.getElementById('phases'), board = document.getElementById('board');
-  const WIDE = /\/(dragon_|egg_|empire_|explore_|seek_|domemountains|vulcanicmountains|ultramountains)/;
+  const WIDE = /\/(dragon_|egg_|empire_|explore_|seek_|domemountains|vulcanicmountains|ultramountains|location_)/;
   const el = (tag, props) => Object.assign(document.createElement(tag), props);
   let view = null, context = '', picked = {}, seen = [], fresh = [];
   const drawn = (c, id) => { const n = fresh.indexOf(id); if (n >= 0) { c.classList.add('drawn'); c.style.animationDelay = `${n * 0.5}s`; } return c; };
@@ -148,8 +148,8 @@
     }
     if (v.submitted[v.seat]) return [say('Orders sent. Waiting for your opponent.'), ...top];
     const orders = picked.orders || (picked.orders = []);
-    const choices = me.dragons.map((d, i) => bar(el('strong', { textContent: `${d.name} (${d.stamina} stamina)` }), ...Object.entries(FLY_COST).map(([to, cost]) => {
-      const b = action(`${LOC[to]} (${cost})`, to === 'rest' || (d.stamina >= cost && d.stamina > 0), () => { orders[i] = to; render(); });
+    const choices = me.dragons.map((d, i) => bar(el('strong', { textContent: `${d.name}: ${d.stamina}/${d.maxStamina || 4} stamina available` }), ...Object.entries(FLY_COST).map(([to, cost]) => {
+      const b = action(to === 'rest' ? 'Rest: restores stamina to full' : `${LOC[to]} (${cost})`, to === 'rest' || (d.stamina >= cost && d.stamina > 0), () => { orders[i] = to; render(); });
       b.setAttribute('aria-pressed', orders[i] === to); return b;
     })));
     return [say('Send each dragon. Your opponent sees this only after both have sent.'), ...top, ...choices,
@@ -158,10 +158,11 @@
   const TALENTS = ['Zabimarus', 'Helshingel', "Kel'zarak", 'Kazefal', 'Maleoron', 'Gelaynn', 'Quinnwar', 'Wyllemion', "Glynn'gim"];
   const battleLog = v => { const d = el('div', { className: 'log', role: 'log', tabIndex: 0 }); d.append(...v.journal.map(t => el('div', { textContent: t }))); return d; };
   // enemy on top, played cards in the middle, you at the bottom
+  const winged = d => { const w = el('div', { className: 'dragon-wrap' }); w.append(card(d.name, d.img)); altitudeWing(w, d, true); return w; };
   function fight(v, me) {
     const f = v.fight, mine = f.active === v.seat, foe = v.players[1 - v.seat];
     const sel = picked.cards || (picked.cards = []), one = sel[0], held = me.hand.filter(c => sel.includes(c.id));
-    const units = (p, i) => { const r = el('div', { className: 'row mid' }); r.append(...f.units[i].map(n => p.dragons[n]).flatMap(d => [tile(card(d.name, d.img), `${d.health} health, altitude ${d.altitude}, stamina ${d.stamina}, charge ${d.chargeCount}`), ...(d.hero ? [tile(card(d.hero.name, d.hero.img), `${d.hero.health} health`)] : [])]));
+    const units = (p, i) => { const r = el('div', { className: 'row mid' }); r.append(...f.units[i].map(n => p.dragons[n]).flatMap(d => [tile(winged(d), `${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`), ...(d.hero ? [tile(card(d.hero.name, d.hero.img), `${d.hero.health} health`)] : [])]));
       const slot = (label, x) => { const s = el('div', { className: 'slot' }); s.append(el('span', { textContent: label }), ...(x ? [card(x.name, x.img)] : [])); return s; };
       const slots = el('div', { className: 'slots' }), zone = el('div', { className: 'zone' });
       slots.append(slot(`Deck: ${p.deckCount}`), slot(`Discard: ${p.discard.length}`, p.discard[p.discard.length - 1]), slot('Last revealed', v.revealed[i]));

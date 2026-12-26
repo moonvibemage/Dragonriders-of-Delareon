@@ -326,7 +326,7 @@
       const card = now.options.find(c => c.id === str(a.card));
       need(card, 'That card is not on offer');
       s.picks.push(card.id); s.taken[seat].push(card);
-      if (s.taken.every(t => t.length >= 6)) reset(Object.assign(s, { stage: 'play', game: buildGame(s.choices, s.taken) }));
+      if (s.taken.every(t => t.length >= 6) || replay(s.seed, s.picks).done) reset(Object.assign(s, { stage: 'play', game: buildGame(s.choices, s.taken) }));
     },
   };
 

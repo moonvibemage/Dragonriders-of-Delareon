@@ -152,21 +152,25 @@ const DRAFT_STEPS = [
   ...Array(2).fill({ power: 2, classes: ['knight', 'mage', 'zealot'] }),
 ];
 // choose = [fnPlayer0, fnPlayer1]; each fn(options, picksSoFar) returns an index into options.
-// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), a random player picks first, then it alternates each step.
+// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), Player 1 picks first, then the first pick alternates each step.
 function runDraft(rng, choose) {
   const used = new Set(), picks = [[], []], log = [];
-  const start = rng() < 0.5 ? 0 : 1;
-  DRAFT_STEPS.forEach((st, i) => {
+  const full = p => picks[p].length >= DRAFT_STEPS.length;
+  // Player 1, Player 2, then Player 2, Player 1, and so on. A player with 6 cards is skipped.
+  for (let i = 0; !(full(0) && full(1)); i++) {
+    const st = DRAFT_STEPS[Math.min(i, DRAFT_STEPS.length - 1)];
     const pool = CARDS.filter(c => c.power === st.power && st.classes.includes(c.cls) && !used.has(c.id));
+    if (!pool.length) break;
     const left = shuffle(pool, rng).slice(0, 3);
     left.forEach(c => used.add(c.id));
     const offered = left.map(c => `${c.name} (${c.cls})`), took = [];
-    [(start + i) % 2, (start + i + 1) % 2].forEach(p => {
+    [i % 2, (i + 1) % 2].forEach(p => {
+      if (full(p) || !left.length) return;
       const c = left.splice(choose[p](left, picks[p]), 1)[0];
       picks[p].push(c); took.push([p, `${c.name} (${c.cls})`]);
     });
     log.push({ step: i + 1, power: st.power, classes: st.classes, offered, took, leftover: left.map(c => `${c.name} (${c.cls})`) });
-  });
+  }
   return { picks, log };
 }
 
@@ -193,8 +197,8 @@ const LOCATIONS = {
     { id: 'library', name: 'The Library of Nigil', img: './seek_library.png', reward: { xp: 2 } },
   ] };
 const variants = n => ['', '_2', '_3'].map(x => `./${n}${x}.png`);
-const MOUNTAINS = { volcanic: { name: 'Vulcanic Mountain', variants: variants('vulcanicmountains') },
-  ultra: { name: 'Ultra Mountain', variants: variants('ultramountains') }, dome: { name: 'Dome Mountain', variants: ['./domemountains.png', './domemountains_2.png', './domemountains_3.png'] } };
+const MOUNTAINS = { volcanic: { name: 'Vulcanic Mountain', location: './location_vulcanomountains.png', variants: variants('vulcanicmountains') },
+  ultra: { name: 'Ultra Mountain', location: './location_ultramountains.png', variants: variants('ultramountains') }, dome: { name: 'Dome Mountain', location: './location_domemountains.png', variants: ['./domemountains.png', './domemountains_2.png', './domemountains_3.png'] } };
 // ---- Structure cards. Resolved by resolveStructures() and fireBallistas(). ----
 // Levels 1-3: non-ballistas target up to <level> cards; ballistas deal <level> elemental damage after melee damage.
 // bonus: 'both' = shield with dragon and sword, 'shield' = plain shield, 'sword' = dragon and sword.
@@ -217,7 +221,7 @@ const STRUCTURE_BACK = './structure_back.png';
 
 function allImagePaths() {
   return [].concat(CARDS.map(c => c.img), DRAGON_CARDS.map(d => d.img), HEROES.map(h => h.img), [IMAGES.heroBack, IMAGES.manaBack, IMAGES.exploreBack, IMAGES.empireBorder],
-    Object.values(IMAGES.eggs), EMPIRES.map(e => e.img), Object.values(MOUNTAINS).flatMap(m => m.variants), Object.values(LOCATIONS).flat().map(l => l.img), STRUCTURES.map(s => s.img), [STRUCTURE_BACK], MANA_CARDS.map(m => m.img), MAGIC_ITEMS.map(m => m.img), Object.values(ICON_FILES), ABILITIES.map(a => a.img), [ABILITY_BACK, MAGIC_ITEM_BACK]);
+    Object.values(IMAGES.eggs), EMPIRES.map(e => e.img), Object.values(MOUNTAINS).flatMap(m => [...m.variants, m.location]), Object.values(LOCATIONS).flat().map(l => l.img), STRUCTURES.map(s => s.img), [STRUCTURE_BACK], MANA_CARDS.map(m => m.img), MAGIC_ITEMS.map(m => m.img), Object.values(ICON_FILES), ABILITIES.map(a => a.img), [ABILITY_BACK, MAGIC_ITEM_BACK]);
 }
 
 // ---- Buyable ability cards ----
@@ -794,7 +798,7 @@ function deployFromTrainer(p, i) {
 const FLY_COST = { mountain: 1, explore: 1, seek: 2, rest: 0, attack: 2 };
 function revealLocations(rng = Math.random) {
   const region = pick(Object.keys(MOUNTAINS), rng);
-  return { mountain: { region, img: pick(MOUNTAINS[region].variants, rng) },
+  return { mountain: { region, img: MOUNTAINS[region].location },
     explore: pick(LOCATIONS.explore, rng), seek: pick(LOCATIONS.seek, rng) };
 }
 function fly(orders) {
