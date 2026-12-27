@@ -4,8 +4,8 @@
   const int = (v, max = 99) => { need(Number.isInteger(v) && v >= 0 && v <= max, 'Bad number'); return v; };
   const str = v => { need(typeof v === 'string' && v.length <= 80, 'Bad value'); return v; };
   const one = (v, list) => { need(list.includes(v), 'Bad choice'); return v; };
-  const list = v => { if (v === undefined) return []; need(Array.isArray(v) && v.length <= 40, 'Bad list'); return v.map(str); };
-  const pay = (v = {}) => ({ mana: list(v.mana), eggs: Object.fromEntries(COLORS.map(c => [c, int((v.eggs || {})[c] ?? 0)])) });
+  const list = v => { if (v == null) return []; need(Array.isArray(v) && v.length <= 40, 'Bad list'); return v.map(str); };
+  const pay = v => (v = v || {}, { mana: list(v.mana), eggs: Object.fromEntries(COLORS.map(c => [c, int((v.eggs || {})[c] ?? 0)])) });
   const rng = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
   const phase = (g, p) => need(g.phase === p && g.winner === null, `Only in the ${p} phase`);
   const dragon = (g, s, i) => { const d = g.players[s].dragons[int(i, 2)]; need(d, 'No such dragon'); return d; };
@@ -16,10 +16,10 @@
     advanceLane: kingdom((g, s) => advanceEmpireLane(g, s)),
     toReserve: kingdom((g, s, a, p) => manaToReserve(p, str(a.id))),
     assignHero: kingdom((g, s, a, p) => assignHero(p, int(a.card), dragon(g, s, a.dragon))),
-    equip: kingdom((g, s, a, p) => { const h = dragon(g, s, a.dragon).hero; need(h, 'No hero there'); equipItem(p, int(a.card), h, a.replace === undefined ? undefined : int(a.replace, 1)); }),
+    equip: kingdom((g, s, a, p) => { const h = dragon(g, s, a.dragon).hero; need(h, 'No hero there'); equipItem(p, int(a.card), h, a.replace == null ? undefined : int(a.replace, 1)); }),
     learn: kingdom((g, s, a, p) => learnAbility(p, int(a.card), body(g, s, a))),
     deploy: kingdom((g, s, a, p) => deployFromTrainer(p, int(a.index))),
-    hatch: kingdom((g, s, a, p) => hatch(p, one(a.color, COLORS), { mana: list(a.mana), eggs: int(a.eggs ?? 0), to: one(a.to, ['deploy', 'trainer']), type: a.type === undefined ? undefined : str(a.type) })),
+    hatch: kingdom((g, s, a, p) => hatch(p, one(a.color, COLORS), { mana: list(a.mana), eggs: int(a.eggs ?? 0), to: one(a.to, ['deploy', 'trainer']), type: a.type == null ? undefined : str(a.type) })),
     burnMana: kingdom((g, s, a, p) => burnForMana(p, one(a.color, COLORS), { mana: list(a.mana), essence: int(a.essence ?? 0), eggs: int(a.eggs ?? 0), dragons: list(a.dragons) })),
     buyAdvance: (g, s, a) => { phase(g, 'buy'); buyAdvance(g.buy, s, one(a.lane, LANES)); },
     buy: (g, s, a) => {
@@ -27,7 +27,7 @@
       const type = one(a.type, ['buy', 'upgradeStructure', 'upgradeBallista', 'upgradeMountain', 'ammo', 'skip']), m = { type };
       if (type === 'buy') Object.assign(m, { lane: one(a.lane, LANES), slot: int(a.slot, 3) });
       else if (type !== 'skip') m.index = int(a.index);
-      if (a.replace !== undefined) m.replace = int(a.replace, 2);
+      if (a.replace != null) m.replace = int(a.replace, 2);
       m.pay = pay(a.pay);
       buyAction(g.buy, s, m);
     },
@@ -45,14 +45,14 @@
       if (k >= ids.length) throw { pending: { seat, options: [...options] } };
       return options.findIndex(c => c.id === ids[k++]);
     };
-    try { return { done: runDraft(seeded(seed), [chooser(0), chooser(1)]).picks }; }
+    try { const r = runDraft(seeded(seed), [chooser(0), chooser(1)]); return { done: r.picks, first: r.first }; }
     catch (e) { if (e.pending) return e.pending; throw e; }
   }
   const fresh = () => {
     const a = startOptions(rng), b = startOptions(rng, a);
     return { stage: 'setup', rev: 1, last: [0, 0], offers: [a, b], choices: [null, null] };
   };
-  const buildGame = (choices, decks) => newGame(choices.map((c, i) => setupPlayer({ ...c, deck: decks[i] }, rng)), rng);
+  const buildGame = (choices, decks, first) => newGame(choices.map((c, i) => setupPlayer({ ...c, deck: decks[i] }, rng)), rng, first);
   const reset = s => Object.assign(s, { ready: [false, false], orders: [null, null], defend: [false, false], raids: [null, null], raidCard: [null, null], combat: null, structs: null, step: null, aim: null, peek: [null, null], fights: [], hold: null, chase: [undefined, undefined] });
   const advance = s => { nextPhase(s.game, rng); reset(s); if (s.game.phase === 'combat') begin(s); };
   const at = (g, seat, loc) => g.players[seat].dragons.filter(d => d.location === loc && d.health > 0);
@@ -140,17 +140,31 @@
 
   // the last card each player turned over from the top of their deck
   const show = (s, i, card) => { if (card) { s.revealed = s.revealed || [null, null]; s.revealed[i] = { name: card.name, img: card.img }; } };
+  function applyDamage(c, s, a, before = []) {
+      const seat = 1 - c.active, seen = c.game.players[seat].deck.slice(0, c.pending.instances.length), guard = seen.map(x => x.name);
+      if (a.resist !== false) show(s, seat, seen[seen.length - 1]);
+      const hits = resolveDamage(c, { spread: s.picks.map(i => c.pending.spreadOptions[i]), bloodBoil: s.boil, resist: a.resist !== false, bond: !!a.bond }).damage;
+      s.step = null;
+      s.log = [...before, a.auto ? 'No resistance applies.' : a.resist === false ? 'The defender did not resist.' : `Revealed to resist: ${guard.join(', ')}.`, ...(a.bond ? ['A bond token combined the resistances.'] : []),
+        ...hits.map(d => `${d.target.who === 'hero' && d.target.unit.hero ? d.target.unit.hero.name : d.target.unit.name} takes ${d.dealt} ${d.element} damage (${d.amount} dealt, ${d.amount - d.dealt} resisted${a.resist === false ? '' : d.max ? ', max resistance' : ', min resistance'}).`)];
+  }
+  function toResist(c, s) {
+    s.step = 'resist';
+    const p = c.pending, partner = p.spreadLimit ? p.spreadOptions.find(o => o.unit === p.at.target.unit) : null;
+    const spread = [...new Set([partner, ...s.picks.map(i => p.spreadOptions[i])].filter(Boolean))];
+    if (!canResist(c, spread)) applyDamage(c, s, { resist: false, auto: true }, s.log);
+  }
   function finishAttack(c, s) {
     const { att, def } = s.structs; s.structs = null;
     const r = endAttack(c, { chooseAttacker: () => att.shift() || [], chooseDefender: () => def.shift() || [] });
     s.log = r.revealed.length ? [`Revealed as damage: ${r.revealed.map(x => x.dmg ? `${x.name} (melee: ${x.dmg.melee}, magic: ${x.dmg.magic}, breath: ${x.dmg.breath})` : x.name).join(', ')}.`] : [];
     if (r.revealed.length) show(s, c.active, r.revealed[r.revealed.length - 1]);
-    if (c.pending) { s.picks = []; s.boil = undefined; s.step = (r.spreadLimit && r.spreadOptions.length) || dragonRank(c.unit, 'bloodboil') ? 'spread' : 'resist'; }
+    if (c.pending) { s.picks = []; s.boil = undefined; if ((r.spreadLimit && r.spreadOptions.length) || dragonRank(c.unit, 'bloodboil')) s.step = 'spread'; else toResist(c, s); }
   }
   const drawEngine = draw; // FLOW.draw shadows the engine's name
   const FLOW = {
     heroTalent: fighting((c, seat, a) => useHeroTalent(c, seat, dragon(c.game, seat, a.dragon), { card: str(a.card), take: a.take, burnItem: a.burnItem })),
-    dragonTalent: fighting((c, seat, a) => useTalent(c, seat, dragon(c.game, seat, a.dragon), { card: a.card === undefined ? undefined : str(a.card), clash: c.attack ? c.attack.clashes.length - 1 : 0 })),
+    dragonTalent: fighting((c, seat, a) => useTalent(c, seat, dragon(c.game, seat, a.dragon), { card: a.card == null ? undefined : str(a.card), clash: c.attack ? c.attack.clashes.length - 1 : 0 })),
     done(s, seat) {
       need(s.stage === 'play' && ['kingdom', 'combat', 'levelup'].includes(s.game.phase) && s.game.winner === null, 'Not now');
       need(!s.combat && !s.raids[seat] && !s.aim, 'Finish your fight or raid first');
@@ -181,7 +195,7 @@
       const own = [...(u.abilities || []), ...((u.hero && u.hero.abilities) || [])].find(x => x.id === id);
       need(info && own, 'Not learned');
       const t = a.target === undefined ? null : dragon(c.game, a.own ? seat : 1 - seat, a.target);
-      const who = a.who === 'hero' ? 'hero' : 'dragon', card = a.card === undefined ? undefined : str(a.card), mana = list(a.mana);
+      const who = a.who === 'hero' ? 'hero' : 'dragon', card = a.card == null ? undefined : str(a.card), mana = list(a.mana);
       const hit = t ? [{ unit: t, who, amount: info.heal && info.heal[own.level - 1] }] : [], delta = a.delta === -1 ? -1 : 1;
       if (info.dragon) return useDragonAbility(c, seat, u, id.slice(14), { dragonCard: card, card, mana, delta, target: t, targets: hit });
       need(c.active === seat && c.unit === u, 'Only on your turn');
@@ -191,17 +205,12 @@
     spread: turn((c, seat, a, s) => {
       need(s.step === 'spread' && c.pending, 'No targets to choose');
       s.picks = (Array.isArray(a.picks) ? a.picks : []).map(i => int(i, 9));
-      need(s.picks.length <= c.pending.spreadLimit, 'Too many targets');
-      s.boil = a.boil === undefined ? undefined : str(a.boil); s.step = 'resist';
+      need(s.picks.length <= c.pending.spreadLimit && s.picks.every(i => c.pending.spreadOptions[i]), 'Illegal targets');
+      s.boil = a.boil == null ? undefined : str(a.boil); toResist(c, s);
     }),
     resist: fighting((c, seat, a, s) => {
       need(s.step === 'resist' && c.pending && seat !== c.active, 'Not your choice');
-      const seen = c.game.players[seat].deck.slice(0, c.pending.instances.length), guard = seen.map(x => x.name);
-      if (a.resist !== false) show(s, seat, seen[seen.length - 1]);
-      const hits = resolveDamage(c, { spread: s.picks.map(i => c.pending.spreadOptions[i]), bloodBoil: s.boil, resist: a.resist !== false, bond: !!a.bond }).damage;
-      s.step = null;
-      s.log = [a.resist === false ? 'The defender did not resist.' : `Revealed to resist: ${guard.join(', ')}.`, ...(a.bond ? ['A bond token combined the resistances.'] : []),
-        ...hits.map(d => `${d.target.who === 'hero' && d.target.unit.hero ? d.target.unit.hero.name : d.target.unit.name} takes ${d.dealt} ${d.element} damage (${d.amount} dealt, ${d.amount - d.dealt} resisted${a.resist === false ? '' : d.max ? ', max resistance' : ', min resistance'}).`)];
+      applyDamage(c, s, a);
     }),
     aim(s, seat, a) {
       const m = s.aim; need(m && seat !== m.seat && Array.isArray(a.targets), 'Nothing to aim');
@@ -216,8 +225,8 @@
     charge: turn((c, seat, a) => charge(c, list(a.cards))),
     effect: fighting((c, seat, a) => playEffect(c, seat, str(a.card), { delta: a.delta === -1 ? -1 : 1 })),
     attack: turn((c, seat, a, s) => {
-      declareAttack(c, { type: one(a.type, ['melee', 'magic', 'breath']), target: { unit: dragon(c.game, 1 - seat, a.dragon), who: one(a.who, ['hero', 'dragon']) },
-        defenderDraw: 'manual', mana: a.type === 'magic' ? list(a.mana) : [], dragonCard: a.dragonCard === undefined ? undefined : str(a.dragonCard) });
+      declareAttack(c, { type: one(a.type, ['melee', 'breath']), target: { unit: dragon(c.game, 1 - seat, a.dragon), who: one(a.who, ['hero', 'dragon']) },
+        defenderDraw: 'manual', dragonCard: a.dragonCard == null ? undefined : str(a.dragonCard) });
       need(c.entrants[1 - seat].includes(c.attack.target.unit), 'That unit is not in this fight');
       s.log = [];
     }),
@@ -285,7 +294,7 @@
       phase(s.game, 'combat'); const c = s.raids[seat]; need(c, 'You are not raiding');
       const card = inHand(s, seat, a.card), color = one(a.color, COLORS);
       if (c.unit.location === 'attack') { s.log.push(`Raid result ${finishEmpireRaid(c, { card, essence: color, egg: color })}.`); s.raids[seat] = null; }
-      else { s.raidCard[seat] = { card, color, pick: a.pick === 'symbol' ? 'symbol' : 'resource', lane: a.lane }; explore(s); }
+      else { s.raidCard[seat] = { card, color, pick: a.pick === 'symbol' ? 'symbol' : 'resource', lane: a.lane ?? undefined }; explore(s); }
     },
     restart(s, seat) {
       need(s.stage === 'play', 'No game to restart');
@@ -326,7 +335,8 @@
       const card = now.options.find(c => c.id === str(a.card));
       need(card, 'That card is not on offer');
       s.picks.push(card.id); s.taken[seat].push(card);
-      if (s.taken.every(t => t.length >= 6) || replay(s.seed, s.picks).done) reset(Object.assign(s, { stage: 'play', game: buildGame(s.choices, s.taken) }));
+      const next = replay(s.seed, s.picks);
+      if (next.done) reset(Object.assign(s, { stage: 'play', game: buildGame(s.choices, s.taken, next.first) }));
     },
   };
 
@@ -347,7 +357,8 @@
   const fight = ({ combat: c, game, hold, where, chase }, seat) => {
     if (!c) return null;
     const idx = (u, i) => game.players[i].dragons.indexOf(u), at = c.attack;
-    return { where, active: c.active, unit: c.unit ? idx(c.unit, c.active) : null, units: c.entrants.map((l, i) => l.map(u => idx(u, i)).filter(k => k >= 0)),
+    const shown = at || (c.pending && c.pending.at);
+    return { where, active: c.active, table: shown ? shown.clashes.map(k => ({ att: k.att.card, def: k.def && k.def.card })) : [], unit: c.unit ? idx(c.unit, c.active) : null, units: c.entrants.map((l, i) => l.map(u => idx(u, i)).filter(k => k >= 0)),
       attack: at && { type: at.type, who: at.target.who, target: idx(at.target.unit, 1 - c.active), committed: !!hold,
         clashes: at.clashes.map(k => ({ att: k.att.card, def: k.def && k.def.card })) },
       flee: c.flee && { chosen: !!c.flee.pursuers, sent: chase[seat] !== undefined } };

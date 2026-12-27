@@ -55,3 +55,15 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .slot .card{height:calc(var(--h)*.6)}
 .dragon-wrap{position:relative;display:inline-block;margin-right:34px}
 .dragon-wrap>.alt-wing{position:absolute;left:100%;top:0;height:100%;width:auto;margin-left:2px}
+.arena{display:flex;gap:8px;align-items:stretch;border-block:1px solid var(--gold);padding:6px 0;min-height:calc(var(--h)*1.25)}
+.pairs{display:flex;gap:8px;overflow-x:auto;flex:0 1 auto}
+.pair{display:grid;grid-template-rows:1fr 1fr;gap:6px;justify-items:center;align-items:center;flex:none}
+.pair .card{height:calc(var(--h)*.6)}
+.pair .gap{display:grid;place-items:center;width:calc(var(--h)*.4);height:calc(var(--h)*.6);font-size:12px;text-align:center}
+.arena .log{flex:1 1 0;min-width:130px;height:auto;max-height:calc(var(--h)*1.5);margin:0;max-width:none}
+.market{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;max-width:640px;margin:8px auto}
+.lane{aspect-ratio:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto repeat(2,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--gold);text-transform:capitalize}
+.lane>strong{grid-column:1/-1;text-align:center;font-size:13px}
+.lane .tile{min-height:0;min-width:0;grid-template-rows:minmax(0,1fr) auto;font-size:11px}
+.lane .card{height:100%;min-height:0;width:auto;max-width:100%}
+.lane .tile svg{height:16px;max-width:100%}

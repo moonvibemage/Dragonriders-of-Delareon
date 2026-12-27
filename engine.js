@@ -10,6 +10,8 @@ const TIE_ORDER = {
 // Dragon type -> element used for breath resistance.
 const ELEMENT = { flame: 'fire', frost: 'ice', divine: 'divine', storm: 'electricity', arcane: 'arcane', phantom: 'enervation' };
 const MAX_ATTACKS = 3;
+// Largest altitude difference for melee and breath. Magic is spells only, with each card's own range.
+const ATTACK_RANGE = { melee: 0, breath: 0 };
 
 // ---- Card data: blue and green combat cards from your card images ----
 // Each card is ONE class (knight, zealot, mage or dragon) with its own damage numbers.
@@ -152,9 +154,10 @@ const DRAFT_STEPS = [
   ...Array(2).fill({ power: 2, classes: ['knight', 'mage', 'zealot'] }),
 ];
 // choose = [fnPlayer0, fnPlayer1]; each fn(options, picksSoFar) returns an index into options.
-// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), Player 1 picks first, then the first pick alternates each step.
+// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), a random player picks first, then the first pick alternates each step.
 function runDraft(rng, choose) {
   const used = new Set(), picks = [[], []], log = [];
+  const start = rng() < 0.5 ? 0 : 1; // also acts first in round 1
   const full = p => picks[p].length >= DRAFT_STEPS.length;
   // Player 1, Player 2, then Player 2, Player 1, and so on. A player with 6 cards is skipped.
   for (let i = 0; !(full(0) && full(1)); i++) {
@@ -164,14 +167,14 @@ function runDraft(rng, choose) {
     const left = shuffle(pool, rng).slice(0, 3);
     left.forEach(c => used.add(c.id));
     const offered = left.map(c => `${c.name} (${c.cls})`), took = [];
-    [i % 2, (i + 1) % 2].forEach(p => {
+    [(start + i) % 2, (start + i + 1) % 2].forEach(p => {
       if (full(p) || !left.length) return;
       const c = left.splice(choose[p](left, picks[p]), 1)[0];
       picks[p].push(c); took.push([p, `${c.name} (${c.cls})`]);
     });
     log.push({ step: i + 1, power: st.power, classes: st.classes, offered, took, leftover: left.map(c => `${c.name} (${c.cls})`) });
   }
-  return { picks, log };
+  return { picks, log, first: start };
 }
 
 // ---- Other images (relative paths) ----
@@ -199,6 +202,7 @@ const LOCATIONS = {
 const variants = n => ['', '_2', '_3'].map(x => `./${n}${x}.png`);
 const MOUNTAINS = { volcanic: { name: 'Vulcanic Mountain', location: './location_vulcanomountains.png', variants: variants('vulcanicmountains') },
   ultra: { name: 'Ultra Mountain', location: './location_ultramountains.png', variants: variants('ultramountains') }, dome: { name: 'Dome Mountain', location: './location_domemountains.png', variants: ['./domemountains.png', './domemountains_2.png', './domemountains_3.png'] } };
+
 // ---- Structure cards. Resolved by resolveStructures() and fireBallistas(). ----
 // Levels 1-3: non-ballistas target up to <level> cards; ballistas deal <level> elemental damage after melee damage.
 // bonus: 'both' = shield with dragon and sword, 'shield' = plain shield, 'sword' = dragon and sword.
@@ -674,7 +678,6 @@ function buyAction(ph, player, a) {
   if (ph.skips >= 2) ph.done = true; else ph.turn = 1 - ph.turn;
 }
 
-
 // ---- Game states: start, kingdom, fly, combat, level up ----
 const PHASES = ['kingdom', 'buy', 'fly', 'combat', 'levelup'];
 const EMPIRE_RESIST = { ice: 'ice', lightning: 'electricity', arcane: 'arcane', enervation: 'enervation', radiance: 'divine', fire: 'fire' };
@@ -725,12 +728,12 @@ function gainEgg(game, player, color) {
 function returnEggs(game, rng = Math.random) {
   game.players.forEach(p => p.spentEggs.splice(0).forEach(([color, egg]) => { game.eggSupply[color] = shuffle(game.eggSupply[color].concat([egg]), rng); }));
 }
-function newGame(players, rng = Math.random) {
+function newGame(players, rng = Math.random, first = 0) {
   const drafted = new Set(players.flatMap(p => p.deck.map(c => c.id))); // drafted cards are not for sale
   players.forEach(collectResources); // round 1 mountain gains
   return { eggSupply: newEggSupply(players, rng), locations: null, claimed: {}, players, market: newMarket(rng, { // the starting heroes are not for sale
     dragon: CARDS.filter(c => c.cls === 'dragon' && !drafted.has(c.id)), class: CARDS.filter(c => c.cls !== 'dragon' && !drafted.has(c.id)),
-    hero: HEROES.filter(h => !players.some(p => p.dragons.some(d => d.hero && d.hero.name === h.name))).map(h => ({ ...h, kind: 'hero' })) }), round: 1, phase: 'kingdom', first: 0, dominance: 0, gigantic: [], winner: null };
+    hero: HEROES.filter(h => !players.some(p => p.dragons.some(d => d.hero && d.hero.name === h.name))).map(h => ({ ...h, kind: 'hero' })) }), round: 1, phase: 'kingdom', first, dominance: 0, gigantic: [], winner: null };
 }
 
 // Kingdom
@@ -1194,6 +1197,8 @@ function declareAttack(c, o) {
   const p = c.game.players[c.active], foe = 1 - c.active, def = c.game.players[foe], u = c.unit;
   need(u && !c.attack && !c.pending && o.target && !Array.isArray(o.target) && unitPlayer(c, o.target.unit) === foe, 'Choose one primary target');
   need(o.target.who === 'dragon' || (o.target.who === 'hero' && o.target.unit.hero), 'No such target');
+  need(o.type !== 'magic' || o.spell, 'Magic needs a spell ability');
+  need(o.spell || distance(u, o.target.unit) <= ATTACK_RANGE[o.type], 'Target is at the wrong altitude');
   const slot = o.spell && !o.spell.byDragon ? 'hero' : 'dragon';
   need(!c.turn[slot], `The ${slot} action is already used`);
   need((o.target.who === 'hero' ? o.target.unit.hero : o.target.unit).health > 0, 'Target is dead');
@@ -1224,6 +1229,10 @@ function declareAttack(c, o) {
   if (has(u, 'Ginsilvin') && o.type === 'melee' && !c.turn.shown) { c.turn.shown = true; return def.hand.find(x => x.id === o.show) || def.hand[0] || null; }
   return null;
 }
+// Attack and defence cards stay on the table until damage is resolved.
+function clearTable(c) {
+  (c.table || []).forEach((cards, i) => c.game.players[i].discard.push(...cards.splice(0)));
+}
 const maxSuccess = c => (c.attack.type === 'melee' && has(c.unit, 'Juxtanus') ? 4 : 3);
 // One face-down pair. defId null = defender skips. opts.faceDown: Sphixas' first melee card.
 function clash(c, attId, defId, opts = {}) {
@@ -1247,8 +1256,9 @@ function clash(c, attId, defId, opts = {}) {
     return { player: { hero: unit.hero || {} }, card, role: card.cls, boost };
   };
   const aCard = fromHand(p, attId), dCard = defId ? fromHand(def, defId) : null;
-  p.discard.push(aCard); p.played.push(aCard);
-  if (dCard) { def.discard.push(dCard); def.played.push(dCard); }
+  c.table = c.table || [[], []];
+  c.table[c.active].push(aCard); p.played.push(aCard);
+  if (dCard) { c.table[foe].push(dCard); def.played.push(dCard); }
   const att = side(c.active, c.unit, aCard, true), d = dCard && side(foe, target, dCard, false);
   const result = resolveClash(att, d, at.type);
   at.clashes.push({ att, def: d, faceDown: !!opts.faceDown && has(c.unit, 'Sphixas') && at.type === 'melee' && !at.clashes.length });
@@ -1284,6 +1294,7 @@ function endAttack(c, opts = {}) {
   });
   c.attack = null;
   const n = res.successes;
+  if (!n) clearTable(c);
   if (!n) return { clashes: res.clashes, revealed: [], spreadLimit: 0, spreadOptions: [] };
   const element = at.spell ? at.spell.element : at.type === 'melee' ? 'melee' : at.type === 'magic' ? 'arcane' : ELEMENT[u.type];
   let flat = plus[at.type] + (at.type !== 'magic' ? u.damageBonus || 0 : 0) + (at.type === 'breath' ? at.manaTotal : 0) + (at.spell ? n * at.spell.damage : 0);
@@ -1385,8 +1396,16 @@ function resolveDamage(c, opts = {}) {
     const id = (opts.discard || []).find(x => def.hand.some(h => h.id === x)) || def.hand[0].id;
     def.discard.push(fromHand(def, id));
   }
+  clearTable(c);
   bury(c.game, c.rng);
   return { damage: log };
+}
+// Offer resisting only if a target has a stat above 0 against the pending damage.
+function canResist(c, spread = []) {
+  const { at, instances } = c.pending, t = at.target;
+  const bond = t.unit.hero && !t.unit.bonded && t.unit.hero.bondTokens > 0;
+  return [t, ...spread].some((x, k) => instances.some(i => resistOf(x.unit, x.who, i.element) > 0
+    || (!k && bond && (t.unit.resist[i.element] || 0) + (t.unit.hero.resist[i.element] || 0) > 0)));
 }
 // Ability damage to one hero or dragon; the revealed top card only decides max resistance.
 function strike(c, unit, who, amount, element, by) {
@@ -1490,9 +1509,9 @@ function useTalent(c, player, unit, o = {}) {
     const key = has(unit, 'Maleoron') ? 'att' : 'def';
     const k = c.attack && c.attack.clashes[o.clash], side = k && k[key];
     need(side && unit.stamina > 0 && (key === 'att' ? unit === c.unit && c.attack.type === 'melee' : unit === c.attack.target.unit), 'Nothing to swap');
-    const next = fromHand(p, o.card), i = p.discard.indexOf(side.card);
-    if (i >= 0) p.discard.splice(i, 1);
-    p.hand.push(side.card); p.discard.push(next); p.played[p.played.indexOf(side.card)] = next;
+    const next = fromHand(p, o.card), pile = c.table[player];
+    pile.splice(pile.indexOf(side.card), 1, next);
+    p.hand.push(side.card); p.played[p.played.indexOf(side.card)] = next;
     side.boost = (side.boost || 0) + colorBonus(unit, next) - colorBonus(unit, side.card);
     side.card = next; side.role = next.cls; unit.stamina -= 1;
     c.attack.successes = c.attack.clashes.filter(x => resolveClash(x.att, x.def, c.attack.type).winner === 'attacker').length;
@@ -1578,6 +1597,7 @@ function endTurn(c) { need(!c.flee && !c.attack && !c.pending, 'Finish the attac
 function finishCombat(c) {
   need(!c.done, 'Combat already finished');
   c.done = true;
+  clearTable(c);
   (c.participants || c.entrants).flat().forEach(u => { u.fx = {}; u.raidBonus = 0; u.bonded = false; });
   c.over = true;
   return endCombat(c.game, c.participants || c.entrants, c.killed, c.rng);
@@ -1717,6 +1737,7 @@ function castAbility(c, slug, o) {
     t.forEach(x => { const b = x.who === 'hero' ? x.unit.hero : x.unit; b.health = Math.min(b.maxHealth, b.health + x.amount); });
   } else if (info.type === 'dive') {
     need(!c.attack && !c.turn.dragon && c.unit.altitude > 0 && o.target && unitPlayer(c, o.target.unit) !== c.active, 'Cannot dive');
+    need(o.target.unit.altitude === c.unit.altitude - 1, 'Dive must end at the target altitude');
     cost();
     c.unit.altitude -= 1;
     c.turn.bonus[c.active].meleeAttack += level - 1;
@@ -1741,7 +1762,7 @@ function foresight(c, ids, from = 'deck') {
   drawCards(c, p, cards.length, from);
 }
 
-const api = { combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, exploreBuy, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
+const api = { canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, exploreBuy, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
 if (typeof module !== 'undefined') module.exports = api;
 
 // ---- Self-test: node engine.js ----
@@ -1765,3 +1786,4 @@ if (typeof require !== 'undefined' && require.main === module) {
   let i = 0; while (B.deck.length) { B.deck.pop(); } B.discard.push(CARDS[0]);
   draw(B, 'deck', rng); console.log('After reshuffle, Brokk stamina:', B.dragons[0].stamina);
 }
+
