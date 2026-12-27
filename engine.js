@@ -147,34 +147,101 @@ const HEROES = [
 // ---- Starting stats and the start-of-game draft ----
 // Stamina is NOT given yet (PLACEHOLDER 4). Resistance values are not given either.
 const START = { hero: { health: 4, command: 2, ride: 2, raid: 2 }, dragon: { health: 6, reflexes: 2, stamina: 4 } };
-// Each step offers 3 cards. Both players see the same 3 and take turns choosing one; the third is left over.
+// One entry per pool, in order. The list length (6) is also the hand cap: each player takes one card per pool.
 const DRAFT_STEPS = [
   { power: 1, classes: ['dragon'] },
   ...Array(3).fill({ power: 1, classes: ['knight', 'mage', 'zealot'] }),
   ...Array(2).fill({ power: 2, classes: ['knight', 'mage', 'zealot'] }),
 ];
-// choose = [fnPlayer0, fnPlayer1]; each fn(options, picksSoFar) returns an index into options.
-// ASSUMPTIONS: each card exists once (offered and leftover cards leave the pool), a random player picks first, then the first pick alternates each step.
-function runDraft(rng, choose) {
-  const used = new Set(), picks = [[], []], log = [];
-  const start = rng() < 0.5 ? 0 : 1; // also acts first in round 1
-  const full = p => picks[p].length >= DRAFT_STEPS.length;
-  // Player 1, Player 2, then Player 2, Player 1, and so on. A player with 6 cards is skipped.
-  for (let i = 0; !(full(0) && full(1)); i++) {
-    const st = DRAFT_STEPS[Math.min(i, DRAFT_STEPS.length - 1)];
-    const pool = CARDS.filter(c => c.power === st.power && st.classes.includes(c.cls) && !used.has(c.id));
-    if (!pool.length) break;
-    const left = shuffle(pool, rng).slice(0, 3);
-    left.forEach(c => used.add(c.id));
-    const offered = left.map(c => `${c.name} (${c.cls})`), took = [];
-    [(start + i) % 2, (start + i + 1) % 2].forEach(p => {
-      if (full(p) || !left.length) return;
-      const c = left.splice(choose[p](left, picks[p]), 1)[0];
-      picks[p].push(c); took.push([p, `${c.name} (${c.cls})`]);
-    });
-    log.push({ step: i + 1, power: st.power, classes: st.classes, offered, took, leftover: left.map(c => `${c.name} (${c.cls})`) });
+const HAND_CAP = DRAFT_STEPS.length;
+const POOL_SIZE = 3;
+
+// Draft state machine: deal 3 -> first pick -> second pick -> discard 1 -> deal again.
+// Players are 0 (player1) and 1 (player2), as in the rest of the engine.
+// firstPlayer picks first in pools 1, 3, 5; the other player in pools 2, 4, 6.
+class DraftManager {
+  constructor({ deck = CARDS, rng = Math.random, firstPlayer = 0, onDraftComplete = () => {} } = {}) {
+    this.deck = deck.slice(); // cards not yet dealt
+    this.rng = rng;
+    this.firstPlayer = firstPlayer;
+    this.onDraftComplete = onDraftComplete;
+    this.player1 = { hand: [] };
+    this.player2 = { hand: [] };
+    this.players = [this.player1, this.player2];
+    this.currentPool = [];
+    this.discardPile = []; // unpicked cards; they never return to the draft
+    this.poolNumber = 0;
+    this.activePlayer = null;
+    this.draftPhaseActive = false;
+    this.log = [];
   }
-  return { picks, log, first: start };
+
+  start() {
+    need(!this.draftPhaseActive && this.poolNumber === 0, 'Draft already started');
+    this.draftPhaseActive = true;
+    this.dealPool();
+  }
+
+  // Step 1: discard leftovers, deal 3 new options and set who picks first.
+  dealPool() {
+    this.discardPile.push(...this.currentPool.splice(0));
+    const step = DRAFT_STEPS[this.poolNumber];
+    const eligible = this.deck.filter(c => c.power === step.power && step.classes.includes(c.cls));
+    need(eligible.length >= POOL_SIZE, `Not enough cards for pool ${this.poolNumber + 1}`);
+    this.currentPool = shuffle(eligible, this.rng).slice(0, POOL_SIZE);
+    this.deck = this.deck.filter(c => !this.currentPool.includes(c));
+    this.activePlayer = (this.firstPlayer + this.poolNumber) % 2;
+    this.poolNumber += 1;
+    this.log.push({ step: this.poolNumber, power: step.power, classes: step.classes,
+      offered: this.currentPool.map(cardLabel), took: [], leftover: [] });
+  }
+
+  // Steps 2 and 3. choice = card id, or index into currentPool.
+  // Throws on an illegal pick and leaves the state unchanged. Returns the picked card.
+  pickCard(player, choice) {
+    need(this.draftPhaseActive, 'The draft is not active');
+    need(player === 0 || player === 1, 'Unknown player');
+    const hand = this.players[player].hand;
+    need(hand.length < HAND_CAP, `Hand is full (${HAND_CAP} cards)`);
+    need(player === this.activePlayer, 'Not your turn');
+    const i = typeof choice === 'number' ? choice : this.currentPool.findIndex(c => c.id === choice);
+    need(Number.isInteger(i) && i >= 0 && i < this.currentPool.length, 'That card is not in the pool');
+
+    const [card] = this.currentPool.splice(i, 1);
+    hand.push(card);
+    const entry = this.log[this.log.length - 1];
+    entry.took.push([player, cardLabel(card)]);
+
+    if (this.players.every(p => p.hand.length === HAND_CAP)) this.finish();
+    else if (this.currentPool.length === POOL_SIZE - 1) this.activePlayer = 1 - player; // second pick
+    else { // both have picked: the third card is discarded
+      entry.leftover = this.currentPool.map(cardLabel);
+      this.dealPool();
+    }
+    return card;
+  }
+
+  // Clean termination.
+  finish() {
+    this.log[this.log.length - 1].leftover = this.currentPool.map(cardLabel);
+    this.discardPile.push(...this.currentPool.splice(0));
+    this.draftPhaseActive = false;
+    this.activePlayer = null;
+    this.onDraftComplete({ player1: this.player1, player2: this.player2, first: this.firstPlayer, log: this.log });
+  }
+}
+const cardLabel = c => `${c.name} (${c.cls})`;
+
+// Runs a whole draft with chooser functions. A random player picks first (rule R02).
+// choose = [fnPlayer0, fnPlayer1]; each fn(options, picksSoFar) returns an index into options.
+function runDraft(rng, choose) {
+  const draft = new DraftManager({ rng, firstPlayer: rng() < 0.5 ? 0 : 1 });
+  draft.start();
+  while (draft.draftPhaseActive) {
+    const p = draft.activePlayer;
+    draft.pickCard(p, choose[p](draft.currentPool.slice(), draft.players[p].hand.slice()));
+  }
+  return { picks: draft.players.map(x => x.hand), log: draft.log, first: draft.firstPlayer };
 }
 
 // ---- Other images (relative paths) ----
@@ -1762,7 +1829,7 @@ function foresight(c, ids, from = 'deck') {
   drawCards(c, p, cards.length, from);
 }
 
-const api = { canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, exploreBuy, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
+const api = { canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, exploreBuy, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
 if (typeof module !== 'undefined') module.exports = api;
 
 // ---- Self-test: node engine.js ----
@@ -1786,4 +1853,3 @@ if (typeof require !== 'undefined' && require.main === module) {
   let i = 0; while (B.deck.length) { B.deck.pop(); } B.discard.push(CARDS[0]);
   draw(B, 'deck', rng); console.log('After reshuffle, Brokk stamina:', B.dragons[0].stamina);
 }
-
