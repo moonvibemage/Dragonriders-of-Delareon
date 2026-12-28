@@ -204,6 +204,9 @@ class DraftManager {
     const hand = this.players[player].hand;
     need(hand.length < HAND_CAP, `Hand is full (${HAND_CAP} cards)`);
     need(player === this.activePlayer, 'Not your turn');
+    // accepts a card id, a card object (e.g. after network transfer), or an index (number or digit string)
+    if (choice && typeof choice === 'object') choice = choice.id;
+    if (typeof choice === 'string' && /^\d+$/.test(choice)) choice = Number(choice);
     const i = typeof choice === 'number' ? choice : this.currentPool.findIndex(c => c.id === choice);
     need(Number.isInteger(i) && i >= 0 && i < this.currentPool.length, 'That card is not in the pool');
 
@@ -376,15 +379,16 @@ function makePlayer({ hero, dragons, deck, manaDeck }) {
 
 // ---- Drawing ----
 // from: 'deck' or 'mana'. When the battle deck is empty, the discard pile becomes the new deck,
-// and every dragon of that player loses one stamina as the first card is drawn.
-// tired = dragons that lose stamina on a reshuffle (only the chasing units during a flee).
+// and every dragon of that player loses one stamina (never below 0) as the first card is drawn.
+// tired = dragons that lose stamina on a reshuffle (none during a flee).
+const tire = d => { d.stamina = Math.max(0, d.stamina - 1); };
 function draw(p, from = 'deck', rng = Math.random, tired = p.dragons) {
   if (from === 'mana') return p.manaDeck.shift() || null;
   if (!p.deck.length) {
     if (!p.discard.length) return null;
     p.deck = shuffle(p.discard, rng);
     p.discard = [];
-    tired.forEach(d => { d.stamina -= 1; });
+    tired.forEach(tire);
   }
   return p.deck.shift();
 }
@@ -541,7 +545,7 @@ function costOf(item) {
 function costSVG(cost) {
   const parts = [['gold', cost.gold], ['ore', cost.ore], ...Object.entries(cost.essence)].filter(([, n]) => n);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${64 * parts.length || 64} 64">` + parts.map(([k, n], i) =>
-    `<g transform="translate(${64 * i})">${ICONS[k].replace('<svg ', '<svg width="64" height="64" ')}<text x="48" y="60" font-size="30" font-weight="bold" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">${n}</text></g>`).join('') + '</svg>';
+    `<g transform="translate(${64 * i})">${ICONS[k].replace('<svg ', '<svg width="64" height="64" ')}<text x="48" y="60" font-size="42" font-weight="bold" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">${n}</text></g>`).join('') + '</svg>';
 }
 
 // Mana a card gives in one color: its power, or 1 for each color of a dual card.
@@ -933,6 +937,15 @@ function compareSides(a, b, order, color) {
   return r;
 }
 
+// Why one side beat the other, for the log.
+function clashReason(a, b, order, color) {
+  if (a.score !== b.score) return 'higher total';
+  const at = x => { const i = x ? order.indexOf(x.cls) : -1; return i < 0 ? order.length : i; };
+  if (at(a.card) !== at(b.card)) return 'tie broken by card class';
+  if (!!a.card && !!b.card && (a.card.color === color) !== (b.card.color === color)) return `tie broken by ${color} card`;
+  return compareSides(a, b, order, color) ? 'tie broken by the next cards in the deck' : 'full tie';
+}
+
 // Raid. result 3: essence, 4: +gold, 5: +1 dominance, 6: +2 dominance, 7: also an egg.
 const raidValue = ({ unit, card, bonus = 0 }) => (card.mana ? 0 : card.power + colorBonus(unit, card)) + (unit.hero ? unit.hero.raid : 0) + (card.bonus && card.bonus.kind === 'raid' ? 1 : 0) + (unit.raidBonus || 0) + bonus - (unit.stamina <= 0 ? 1 : 0);
 function addDominance(game, player, n) {
@@ -971,7 +984,6 @@ function resolveAcademia(game, entries) {
   if (new Set(entries.map(e => e.player)).size !== entries.length) throw new Error('One unit per player');
   entries.forEach(e => {
     claimant(game, e.player, e.unit, 'explore');
-    if (e.unit.explored === game.round) throw new Error('This unit bought a card instead');
   });
   [...entries].sort((a, b) => (a.player === game.first ? -1 : b.player === game.first ? 1 : 0)).forEach(e => {
     const p = game.players[e.player];
@@ -983,7 +995,7 @@ function resolveAcademia(game, entries) {
 // Explore raid, step 1: the rider draws cards equal to command. Then use playEffect / useHeroTalent on the result.
 function startRaid(game, player, unit, from = 'deck', rng = Math.random) {
   claimant(game, player, unit, 'explore');
-  if (unit.explored === game.round || !unit.hero || unit.hero.health <= 0) throw new Error('This unit cannot raid');
+  if (!unit.hero || unit.hero.health <= 0) throw new Error('This unit cannot raid');
   const c = raidContext(game, player, unit, rng);
   drawCards(c, game.players[player], unit.hero.command, from);
   return c;
@@ -995,7 +1007,6 @@ function resolveExploreRaid(game, entries, rng = Math.random) {
   if (new Set(entries.map(e => e.player)).size !== entries.length) throw new Error('One unit per player');
   entries.forEach(e => {
     claimant(game, e.player, e.unit, 'explore');
-    if (e.unit.explored === game.round) throw new Error('This unit bought instead of raiding');
     if (!e.unit.hero || e.unit.hero.health <= 0) throw new Error('A raid needs a rider');
   });
   if (!entries.every(e => game.players[e.player].hand.some(x => x.id === e.card))) throw new Error('Play a raid card from hand');
@@ -1011,18 +1022,6 @@ function resolveExploreRaid(game, entries, rng = Math.random) {
   exploreReward(game, best.player, raidValue(best), best);
   entries.forEach(e => { markClaimed(game, e.player, 'explore'); recoverCards(game.players[e.player], rng); });
   return contested ? best.player : null;
-}
-// Explore alternative to raiding: the unit buys the top card of a lane's deck at its normal cost.
-function exploreBuy(game, player, unit, lane, { pay, replace } = {}) {
-  const p = game.players[player], l = game.market[lane];
-  if (!p.dragons.includes(unit) || unit.location !== 'explore' || unit.health <= 0) throw new Error('Unit is not at the explore location');
-  if (unit.explored === game.round) throw new Error('This unit already bought here');
-  const item = l && l.deck[0];
-  if (!item) throw new Error('That deck is empty');
-  if (item.kind === 'ballista' && p.ballistas.length >= 3 && !p.ballistas[replace]) throw new Error('Choose a ballista to replace');
-  payCost(p, costOf(item), pay);
-  acquire(p, l.deck.shift(), replace);
-  unit.explored = game.round;
 }
 // Empire raid: ballistas fire, then a surviving rider draws `duration` cards. Finish with finishEmpireRaid(result.raid, ...).
 function empireRaid(game, player, unit, duration, targets, { from = 'deck', rng = Math.random } = {}) {
@@ -1065,15 +1064,18 @@ const NO_COMBAT = ['explore'];
 const contestedLocations = game => ['mountain', 'explore', 'seek'].filter(l => !NO_COMBAT.includes(l)
   && game.players.every(p => p.dragons.some(d => d.location === l && d.health > 0)));
 // Combat. entrants: one list of dragons per player. Returns the first player.
-function startCombat(game, entrants) {
+function startCombat(game, entrants, rng = Math.random) {
   if (entrants.flat().some(d => NO_COMBAT.includes(d.location))) throw new Error('No combat at explore');
   const sides = entrants.map((units, i) => {
     units.forEach(d => { d.altitude = 2; d.startHealth = d.health; });
+    peek(game.players[i], 1, rng); // reshuffles only if the deck is empty
     const deck = game.players[i].deck, command = Math.max(...units.map(d => (d.hero ? d.hero.command : 1)));
     return { score: command + (deck[0] && !deck[0].mana ? deck[0].power : 0), card: deck[0], deck: deck.slice(1) };
   });
   startTurn(game.players[0], game.players[1]);
-  return compareSides(sides[0], sides[1], TIE_ORDER.melee, 'red') >= 0 ? 0 : 1; // game.first is the round starter, not this
+  const first = compareSides(sides[0], sides[1], TIE_ORDER.melee, 'red') >= 0 ? 0 : 1; // game.first is the round starter, not this
+  game.commandClash = { winner: first, text: `Command clash: Player 1 has ${sides[0].score}, Player 2 has ${sides[1].score}. Player ${first + 1} wins (${clashReason(sides[0], sides[1], TIE_ORDER.melee, 'red')}) and starts.` };
+  return first;
 }
 // A dead dragon or hero: abilities return to the ability deck; wielded items leave the game with the hero.
 function returnAbilities(game, who, rng) {
@@ -1104,7 +1106,7 @@ function endCombat(game, entrants, killed = [0, 0], rng = Math.random) {
   entrants.forEach((units, i) => {
     const p = game.players[i], lead = i ? -game.dominance : game.dominance, xp = 1 + (lead === 1 || lead === 2 ? lead : 0);
     units.forEach(d => {
-      d.stamina -= 1; d.experience += xp;
+      d.experience += xp;
       if (d.hero) {
         d.hero.experience += xp;
         const hurt = d.health < d.startHealth || d.hero.health < d.hero.maxHealth;
@@ -1156,12 +1158,31 @@ function grow(game, player, dragon, size, pay) {
   if (size === 'gigantic' && !game.gigantic.done) game.gigantic.push(player);
 }
 
+// Units still here when the combat phase ends gain 1 extra experience.
+const XP_PLACES = ['mountain', 'explore', 'seek', 'attack'];
+function locationXp(game) {
+  game.players.forEach(p => p.dragons.forEach(d => {
+    if (!XP_PLACES.includes(d.location)) return;
+    d.experience += 1; if (d.hero) d.hero.experience += 1;
+  }));
+}
+// A player with no dragon anywhere draws an egg from one of their mountains.
+const needsDragon = p => !p.dragons.length && !p.trainer.length && !COLORS.some(c => p.clutch[c].some(Boolean));
+const mountainColor = m => Object.keys(EGG_REGION).find(c => EGG_REGION[c] === m.region);
+const eggPending = (game, player) => game.phase === 'kingdom' && !!(game.eggChoice && game.eggChoice[player])
+  && game.players[player].mountains.some(m => game.eggSupply[mountainColor(m)].length > 0);
+function chooseEggMountain(game, player, i) {
+  const m = game.players[player].mountains[i];
+  need(eggPending(game, player) && m, 'No egg to draw');
+  need(gainEgg(game, player, mountainColor(m)), 'No eggs of that color are left');
+  game.eggChoice[player] = false;
+}
 // Moves to the next state and runs its automatic steps.
 function nextPhase(game, rng = Math.random) {
   if (game.winner !== null) return game;
   if (game.phase === 'buy' && !game.buy.done) throw new Error('Buy phase not finished');
   game.players.forEach(p => p.dragons.forEach(d => { d.fx = {}; d.raidBonus = 0; }));
-  if (game.phase === 'combat') game.players.forEach(p => p.trainer.forEach(d => { d.experience += 2; }));
+  if (game.phase === 'combat') { game.players.forEach(p => p.trainer.forEach(d => { d.experience += 2; })); locationXp(game); }
   if (game.phase === 'levelup') {
     if (game.gigantic.length && !game.gigantic.done) {
       const who = [...new Set(game.gigantic)];
@@ -1176,12 +1197,113 @@ function nextPhase(game, rng = Math.random) {
     game.players.forEach(p => p.dragons.forEach(d => { d.talentRide = 0; })); // Shyvie lasts one round
   }
   game.phase = PHASES[(PHASES.indexOf(game.phase) + 1) % PHASES.length];
-  if (game.phase === 'kingdom') { returnEggs(game, rng); game.players.forEach(collectResources); }
+  if (game.phase === 'kingdom') { returnEggs(game, rng); game.players.forEach(collectResources); game.eggChoice = game.players.map(needsDragon); }
   if (game.phase === 'fly') { game.locations = revealLocations(rng); game.claimed = {}; game.players.forEach(p => p.dragons.forEach(d => { d.location = null; })); }
   if (game.phase === 'buy') game.buy = startBuyPhase(game.market, game.players, game.first, game.round);
   return game;
 }
 
+// Explore raid, one step at a time, for the combat screen. Phases: play -> claim -> finish -> done.
+// riders: [{ player, unit }], one per player. Log lines with `only` are private to that player.
+class RaidSession {
+  constructor(game, riders, { rng = Math.random } = {}) {
+    need(game.locations.explore.rewards, 'No raid at this location');
+    need(riders.length && new Set(riders.map(r => r.player)).size === riders.length, 'One rider per player');
+    Object.assign(this, { game, rng, log: [], phase: 'play', winner: null, value: null, reward: null, gained: null });
+    this.riders = riders.map(r => ({ ...r, card: null, ctx: startRaid(game, r.player, r.unit, 'deck', rng) }));
+    this.riders.forEach(r => this.drawn(r, this.hand(r.player)));
+  }
+  say(text, only) { this.log.push({ text, only }); }
+  name(player) { return `Player ${player + 1}`; }
+  hand(player) { return this.game.players[player].hand; }
+  rider(player) { const r = this.riders.find(x => x.player === player); need(r, 'You are not raiding'); return r; }
+  drawn(r, cards) {
+    if (!cards.length) return;
+    this.say(`${this.name(r.player)} draws ${cards.length} card(s).`);
+    this.say(`You drew: ${cards.map(x => x.name).join(', ')}.`, r.player);
+  }
+  // Shared by card effects and the hero talent: run it, then log it and any new cards.
+  act(player, text, run) {
+    const r = this.rider(player);
+    need(this.phase === 'play' && !r.card, 'Your raid card is already played');
+    const before = new Set(this.hand(player));
+    run(r);
+    this.say(`${this.name(player)} ${text}.`);
+    this.drawn(r, this.hand(player).filter(x => !before.has(x)));
+  }
+  playEffect(player, id, opts) {
+    const card = this.hand(player).find(x => x.id === id);
+    need(card, 'Card is not in hand');
+    this.act(player, `plays ${card.name} for its effect (${card.effect})`, r => playEffect(r.ctx, player, id, opts || {}));
+  }
+  heroTalent(player, o) {
+    const hero = this.rider(player).unit.hero;
+    this.act(player, `uses ${hero.name}: ${hero.text}`, r => useHeroTalent(r.ctx, player, r.unit, o));
+  }
+  // id = null only if the hand is empty. Cards stay hidden until every rider has chosen.
+  playRaidCard(player, id) {
+    const r = this.rider(player);
+    need(this.phase === 'play' && !r.card, 'Your raid card is already played');
+    need(id || !this.hand(player).length, 'Play a raid card from hand');
+    r.card = id ? fromHand(this.game.players[player], id) : { name: 'no card', mana: true, colors: [] };
+    this.say(`${this.name(player)} places a raid card.`);
+    if (this.riders.every(x => x.card)) this.resolve();
+  }
+  resolve() {
+    const sides = this.riders.map(r => {
+      const { unit, card } = r, score = raidValue({ unit, card });
+      const parts = [`${card.name} ${card.mana ? 0 : card.power}`, `hero raid ${unit.hero.raid}`];
+      const extra = (n, label) => { if (n) parts.push(`${label} ${n > 0 ? '+' : ''}${n}`); };
+      extra(card.mana ? 0 : colorBonus(unit, card), 'color bonus');
+      extra(card.bonus && card.bonus.kind === 'raid' ? 1 : 0, 'played as raid');
+      extra(unit.raidBonus || 0, 'talent');
+      extra(unit.stamina <= 0 ? -1 : 0, 'no stamina');
+      this.say(`${this.name(r.player)}: ${parts.join(', ')} = ${score}.`);
+      if (card.id) this.game.players[r.player].discard.push(card);
+      return { r, score, card: card.id ? card : null, deck: this.game.players[r.player].deck };
+    });
+    let [best, other] = sides;
+    if (other && compareSides(other, best, RAID_ORDER, 'green') > 0) [best, other] = [other, best];
+    const tie = other && !compareSides(best, other, RAID_ORDER, 'green');
+    if (!tie) {
+      this.winner = best.r.player; this.value = best.score;
+      const why = other ? clashReason(best, other, RAID_ORDER, 'green') : 'only raider';
+      this.say(`${this.name(this.winner)} wins the raid with ${this.value} (${why}).`);
+      const table = this.game.locations.explore.rewards;
+      this.reward = table[Math.min(this.value, Math.max(...Object.keys(table).map(Number)))] || null;
+    } else this.say('Full tie: nobody wins the raid.');
+    if (!this.reward) this.say(`No reward at ${this.game.locations.explore.name}.`);
+    this.phase = this.reward ? 'claim' : 'finish';
+  }
+  // choice: { colors, pick, lanes, replace } as for exploreReward.
+  claim(player, choice = {}) {
+    need(this.phase === 'claim' && player === this.winner, 'No reward to claim');
+    const p = this.game.players[player];
+    const cards = () => [...p.kingdomHand, ...p.structures, ...p.ballistas, ...p.deck];
+    const before = new Set(cards()), gold = p.gold, essence = { ...p.essence };
+    exploreReward(this.game, player, this.value, choice);
+    const got = [];
+    if (p.gold > gold) got.push(`${p.gold - gold} gold`);
+    COLORS.forEach(c => { if (p.essence[c] > essence[c]) got.push(`${p.essence[c] - essence[c]} ${c} essence`); });
+    cards().filter(x => !before.has(x)).forEach(x => got.push(x.name || (STRUCTURES.find(d => d.id === x.id) || x).name || x.id));
+    this.gained = got;
+    this.say(`${this.name(player)} claims: ${got.join(', ') || 'nothing'}.`);
+    this.phase = 'finish';
+  }
+  // The receiver moves on. With no winner, either raider may.
+  finish(player) {
+    this.rider(player);
+    need(this.phase === 'finish' && (this.winner === null || player === this.winner), 'Cannot finish the raid yet');
+    this.riders.forEach(r => { markClaimed(this.game, r.player, 'explore'); recoverCards(this.game.players[r.player], this.rng); });
+    this.phase = 'done';
+  }
+  // What one player may see. Safe to send over the network.
+  view(player) {
+    const { phase, winner, value, reward, gained } = this;
+    return { phase, winner, value, reward, gained, hand: this.riders.some(r => r.player === player) ? this.hand(player).slice() : [],
+      log: this.log.filter(l => l.only === undefined || l.only === player).map(l => l.text) };
+  }
+}
 // ---- Combat turn flow and dragon talents ----
 const has = (u, name) => u.name === name || u.copied === name;
 const need = (ok, msg) => { if (!ok) throw new Error(msg); };
@@ -1190,7 +1312,7 @@ const unitPlayer = (c, u) => c.entrants.findIndex(list => list.includes(u));
 function peek(p, n, rng = Math.random, tired = p.dragons) {
   if (p.deck.length < n && p.discard.length) {
     p.deck = p.deck.concat(shuffle(p.discard, rng)); p.discard = [];
-    tired.forEach(d => { d.stamina -= 1; });
+    tired.forEach(tire);
   }
   return p.deck.slice(0, n);
 }
@@ -1206,8 +1328,8 @@ function createCombat(game, entrants, copies = {}, rng = Math.random) {
     u.copied = null; u.breath = []; u.charged = false; u.bonded = false;
     if (u.name === 'Fauxas' && copies[i]) u.copied = copies[i];
   }));
-  const first = startCombat(game, entrants);
-  return { game, entrants, participants: entrants.map(l => l.slice()), rng, active: first, unit: null, attack: null, turn: {}, killed: [0, 0] };
+  const first = startCombat(game, entrants, rng);
+  return { game, entrants, participants: entrants.map(l => l.slice()), rng, log: [game.commandClash.text], active: first, unit: null, attack: null, turn: {}, killed: [0, 0] };
 }
 // The active player picks a unit, then draws cards equal to its command.
 function beginTurn(c, unit, from = 'deck') {
@@ -1422,15 +1544,17 @@ function resolveDamage(c, opts = {}) {
   if (opts.bond && target.hero && !target.bonded && target.hero.bondTokens > 0) combineResist(c, foe, target);
   const bodyOf = t => (t.who === 'hero' ? t.unit.hero : t.unit);
   const statOf = (t, key) => resistOf(t.unit, t.who, key);
-  instances.forEach((inst, i) => {
+  // Ring of fortune: a second card per instance for the primary hero; the max-resist one is chosen.
+  const fortune = at.target.who === 'hero' && !!gear(target, 'fortune');
+  const needy = instances.filter(inst => opts.resist !== false && [at.target, ...spread].some(t => statOf(t, inst.element) > 0));
+  const seen = needy.length ? peek(def, needy.length * (fortune ? 2 : 1), c.rng).slice() : [];
+  instances.forEach(inst => {
     const targets = [at.target, ...spread];
     const half = spread.length ? Math.ceil(inst.amount / 2) : inst.amount, rest = inst.amount - half;
     const each = spread.length ? Math.floor(rest / spread.length) : 0;
-    // Ring of fortune: a second card per instance for the primary hero; the max-resist one is chosen.
-    const fortune = at.target.who === 'hero' && !!gear(target, 'fortune') && opts.resist !== false;
-    const seen = peek(def, instances.length * (fortune ? 2 : 1), c.rng);
     const good = x => !!(x && x.white && x.white.includes(at.type));
-    const isMax = good(seen[i]) || (fortune && good(seen[instances.length + i]));
+    const j = needy.indexOf(inst);
+    const isMax = j >= 0 && (good(seen[j]) || (fortune && good(seen[needy.length + j])));
     targets.forEach((t, k) => {
       // with two extra targets an odd remainder goes to the first of them
       const amount = k === 0 ? half : k === 1 ? rest - each * (spread.length - 1) : each;
@@ -1465,7 +1589,7 @@ function resolveDamage(c, opts = {}) {
   }
   clearTable(c);
   bury(c.game, c.rng);
-  return { damage: log };
+  return { damage: log, guard: seen };
 }
 // Offer resisting only if a target has a stat above 0 against the pending damage.
 function canResist(c, spread = []) {
@@ -1477,9 +1601,9 @@ function canResist(c, spread = []) {
 // Ability damage to one hero or dragon; the revealed top card only decides max resistance.
 function strike(c, unit, who, amount, element, by) {
   const body = who === 'hero' ? unit.hero : unit, alive = body.health > 0;
-  const guard = peek(c.game.players[unitPlayer(c, unit)], 1, c.rng)[0];
-  const type = element === 'melee' ? 'melee' : element === 'arcane' ? 'magic' : 'breath';
   const stat = resistOf(unit, who, element);
+  const guard = stat > 0 ? peek(c.game.players[unitPlayer(c, unit)], 1, c.rng)[0] : null;
+  const type = element === 'melee' ? 'melee' : element === 'arcane' ? 'magic' : 'breath';
   const dealt = Math.max(0, amount - (guard && guard.white && guard.white.includes(type) ? stat : Math.floor(stat / 2)));
   body.health -= dealt;
   if (alive && body.health <= 0 && who === 'dragon') c.killed[by] += 1;
@@ -1593,15 +1717,15 @@ function useTalent(c, player, unit, o = {}) {
   if (player === c.active) c.turn.acted = true;
 }
 // Ride clash while fleeing. side: { unit } reveals the top combat card, null skips.
-// Joust Champion may pass { unit, card: id of a hand card } instead. Returns 'flee' | 'pursue' | null.
+// Joust Champion may pass { unit, extra: true } to ride with the second card of the deck. Returns 'flee' | 'pursue' | null.
 function rideClash(c, flee, pursue) {
-  const chase = i => (i === c.active ? c.flee.fleers : c.flee.pursuers); // only these tire on a reshuffle
   const entries = [[flee, c.active], [pursue, 1 - c.active]];
-  entries.forEach(([s, i]) => need(!s || !s.card || (rank(s.unit, 'joustchamp') && c.game.players[i].hand.some(x => x.id === s.card)), 'Only a Joust Champion may play a hand card'));
+  entries.forEach(([s]) => need(!s || !s.extra || rank(s.unit, 'joustchamp'), 'Only a Joust Champion may reveal an extra card'));
   const [f, g] = entries.map(([s, i]) => {
     if (!s) return null;
     const p = c.game.players[i];
-    const card = s.card ? fromHand(p, s.card) : draw(p, 'deck', c.rng, chase(i));
+    // a chase costs no stamina
+    const card = s.extra && peek(p, 2, c.rng, []).length > 1 ? p.deck.splice(1, 1)[0] : draw(p, 'deck', c.rng, []);
     return card ? { unit: s.unit, card, player: i } : null;
   });
   const score = ({ unit, card }) => {
@@ -1614,7 +1738,7 @@ function rideClash(c, flee, pursue) {
   [f, g].forEach(s => { if (s) c.game.players[s.player].discard.push(s.card); });
   if (f && g && r) {
     const [win, lose] = r > 0 ? [f, g] : [g, f];
-    lance(c, win.unit, lose.unit, chase(lose.player));
+    lance(c, win.unit, lose.unit, []);
   }
   bury(c.game, c.rng);
   return r > 0 ? 'flee' : r < 0 ? 'pursue' : null;
@@ -1622,6 +1746,7 @@ function rideClash(c, flee, pursue) {
 // Flee: declareFlee, then the opponent calls choosePursuers, then fleeClash until it returns a result.
 function declareFlee(c) {
   need(c.unit && !c.over && !c.flee && !c.attack && !c.pending && !c.turn.acted, 'You can only flee before acting');
+  c.game.players.forEach(p => { p.deck = shuffle(p.deck.concat(p.hand, p.discard), c.rng); p.hand = []; p.discard = []; }); // no stamina cost
   c.flee = { fleers: c.entrants[c.active].filter(u => u.health > 0), pursuers: null, state: {} };
   c.turn.acted = c.turn.dragon = c.turn.hero = true;
 }
@@ -1631,7 +1756,7 @@ function choosePursuers(c, units) {
   c.flee.pursuers = units;
   return units.length ? null : settleFlee(c, 'escaped');
 }
-// flee / pursue: { unit, card } or null to skip. Returns null, 'escaped', 'combat' or 'over'.
+// flee / pursue: { unit, extra } or null to skip. Returns null, 'escaped', 'combat' or 'over'.
 function fleeClash(c, flee, pursue) {
   const f = c.flee;
   need(f && f.pursuers, 'Choose pursuers first');
@@ -1655,8 +1780,9 @@ function settleFlee(c, result) {
   const sides = [[], []];
   sides[c.active] = fleers; sides[1 - c.active] = pursuers;
   const health = sides.flat().map(u => u.startHealth);
-  const first = startCombat(c.game, sides);
+  const first = startCombat(c.game, sides, c.rng);
   sides.flat().forEach((u, i) => { u.startHealth = health[i]; });
+  c.log.push(c.game.commandClash.text);
   Object.assign(c, { entrants: sides, active: first, unit: null, attack: null, turn: {} });
   return result;
 }
@@ -1737,17 +1863,17 @@ function useHeroTalent(c, player, unit, o = {}) {
 // ---- Ability actions ----
 const rank = (u, slug) => { const a = u.hero && (u.hero.abilities || []).find(x => x.id === `ability_${slug}`); return a ? a.level : 0; };
 const distance = (a, b) => Math.abs(a.altitude - b.altitude);
-// Joust Champion: look at the extra card before choosing a ride card.
+// Joust Champion: the top card and the extra one, seen before choosing a ride card.
 function joustReveal(c, unit) {
-  if (!rank(unit, 'joustchamp')) return null;
-  const i = unitPlayer(c, unit), tired = c.flee ? (i === c.active ? c.flee.fleers : c.flee.pursuers) : undefined;
-  return peek(c.game.players[i], 1, c.rng, tired)[0] || null;
+  if (!rank(unit, 'joustchamp')) return [];
+  const i = unitPlayer(c, unit), tired = c.flee ? [] : undefined;
+  return peek(c.game.players[i], 2, c.rng, tired);
 }
 // Lancing: applied automatically on a won ride clash, against the opposing dragon, max resist from the revealed card.
 function lance(c, winner, loser, tired) {
   const amount = rank(winner, 'lancing');
   if (!amount || loser.health <= 0) return;
-  const guard = peek(c.game.players[unitPlayer(c, loser)], 1, c.rng, tired)[0], stat = resistOf(loser, 'dragon', 'melee');
+  const stat = resistOf(loser, 'dragon', 'melee'), guard = stat > 0 ? peek(c.game.players[unitPlayer(c, loser)], 1, c.rng, tired)[0] : null;
   loser.health -= Math.max(0, amount - (guard && guard.white.includes('melee') ? stat : Math.floor(stat / 2)));
   if (loser.health <= 0) c.killed[unitPlayer(c, winner)] += 1;
 }
@@ -1829,7 +1955,7 @@ function foresight(c, ids, from = 'deck') {
   drawCards(c, p, cards.length, from);
 }
 
-const api = { canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, exploreBuy, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
+const api = { eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
 if (typeof module !== 'undefined') module.exports = api;
 
 // ---- Self-test: node engine.js ----
