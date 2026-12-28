@@ -1,7 +1,9 @@
 :root{color-scheme:dark;--night:#000;--wood:#1d1410;--gold:#c8963c;--sapphire:#2196e8;--parchment:#e9dcc0;--h:clamp(110px,min(24vh,22vw),230px)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--night);color:var(--parchment);font:16px/1.45 Alegreya,Georgia,serif}
-header{text-align:center}
+header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:4px 8px;text-align:center}
+header>*{min-width:0}
+@media (max-width:800px){header{grid-template-columns:1fr;justify-items:center}}
 #logo{height:clamp(90px,18vh,180px);width:auto;max-width:100%;object-fit:contain}
 #phases{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:4px 8px 8px}
 #phases button{position:relative;margin-bottom:18px;padding:6px 16px;background:var(--wood);color:var(--parchment);border:1px solid var(--gold);font:600 14px Cinzel,Georgia,serif;}
@@ -23,7 +25,7 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 #lobby [hidden]{display:none}
 #lobby button,#lobby input{padding:6px 10px;background:var(--wood);color:var(--parchment);border:1px solid var(--gold);font:inherit}
 #lobby button{cursor:pointer}
-#lobby input{width:min(340px,80vw)}
+#lobby input{width:min(340px,100%)}
 #status::before{content:"● ";color:#888}
 #status[data-state=connected]::before{color:#2fae55}
 #status[data-state=reconnecting]::before,#status[data-state=waiting]::before{color:var(--gold)}
@@ -35,7 +37,6 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .action[aria-pressed=true]{outline:3px solid var(--sapphire)}
 .tile{display:grid;justify-items:center;gap:2px;font-size:13px}
 .tile svg{height:24px;width:auto;max-width:90px;vertical-align:middle}
-.off{color:#ff5a3c}
 .error{position:sticky;top:0;z-index:20;margin:0;padding:8px;text-align:center;background:#7d1d0c}
 .mid{justify-content:center;margin:8px 0}
 .played{min-height:calc(var(--h)*.7);align-items:center;border-block:1px solid var(--gold)}
@@ -82,3 +83,10 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .deck{flex-direction:column;gap:4px}
 .stack .card{height:calc(var(--h)*.6)}
 .stack .card+.card{margin-left:calc(var(--h)*-.25)}
+.round{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px}
+.dom{height:3.2em;width:auto}
+.sized{display:flex;align-items:center;gap:4px}
+.sized>*{flex:none}
+.size-icon{width:calc(var(--h)*.2);height:calc(var(--h)*.2);object-fit:contain}
+.cost svg{height:26px;width:auto;vertical-align:middle}
+.card.locked{opacity:.45;cursor:default}

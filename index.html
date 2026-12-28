@@ -5,29 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dragonriders of Delareon</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;700&family=Cinzel:wght@600&display=swap">
-<link rel="stylesheet" href="./style.css?v=19">
+<link rel="stylesheet" href="./style.css?v=20">
 </head>
 <body>
-<header><img id="logo" src="./logo_dod.PNG" alt="Dragonriders of Delareon"></header>
+<header>
+<nav id="phases" aria-label="Game states"></nav>
+<img id="logo" src="./logo_dod.PNG" alt="Dragonriders of Delareon">
 <section id="lobby">
 <div><strong id="status" role="status"></strong> <span id="seat"></span> <button id="end" type="button" hidden>End game</button></div>
 <div id="start"><button id="resume" type="button" hidden>Resume last game</button> <button id="create" type="button">Create game</button> <input id="code" aria-label="Invitation link or code" placeholder="Invitation link or code"> <button id="join" type="button">Join game</button></div>
 <div id="invite" hidden><input id="link" aria-label="Invitation link" readonly> <button id="copy" type="button">Copy link</button></div>
 <div id="note"></div>
-<div><button id="relay" type="button">Test relay</button> <span id="relayResult" role="status"></span> <small>Version 19</small></div>
+<div><button id="relay" type="button">Test relay</button> <span id="relayResult" role="status"></span> <small>Version 20</small></div>
 </section>
-<nav id="phases" aria-label="Game states"></nav>
+</header>
 <main id="board"></main>
 <img id="zoom" alt="" hidden>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="./config.js?v=19"></script>
-<script src="./engine.js?v=19"></script>
-<script src="./hover.js?v=19"></script>
-<script src="./altitude_wing.js?v=19"></script>
-<script src="./ui.js?v=19"></script>
-<script src="./net.js?v=19"></script>
-<script src="./host.js?v=19"></script>
-<script src="./session.js?v=19"></script>
-<script src="./lobby.js?v=19"></script>
+<script src="./config.js?v=20"></script>
+<script src="./engine.js?v=20"></script>
+<script src="./hover.js?v=20"></script>
+<script src="./altitude_wing.js?v=20"></script>
+<script src="./ui.js?v=20"></script>
+<script src="./net.js?v=20"></script>
+<script src="./host.js?v=20"></script>
+<script src="./session.js?v=20"></script>
+<script src="./lobby.js?v=20"></script>
 </body>
 </html>

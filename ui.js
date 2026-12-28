@@ -25,6 +25,20 @@
   const say = text => el('p', { className: 'turn', textContent: text });
   const action = (label, enabled, onclick) => el('button', { type: 'button', className: 'action', textContent: label, disabled: !enabled, onclick });
 
+  const lead = text => el('p', { className: 'turn lead', textContent: text }); // moved up to the round line
+  const sized = (d, node) => { const w = el('div', { className: 'sized' }); w.append(el('img', { className: 'size-icon', src: SIZE_ICONS[d.size], alt: d.size }), node); return w; };
+  let showDeck = false;
+  const myEggs = () => view.players[view.seat].eggCards || [];
+  const chosenEggs = () => myEggs().filter(e => (picked.egg || []).includes(e.id));
+  const plain = (color, list) => list.filter(e => e.color === color && !e.dragon).length;
+  const named = (color, list) => list.filter(e => e.color === color && e.dragon).map(e => e.dragon);
+  function costly(label, cost, name, args, enabled = true) {
+    const b = act(label, name, args, enabled);
+    const words = [['gold', cost.gold], ['ore', cost.ore], ...Object.entries(cost.essence)].filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ');
+    b.insertAdjacentHTML('beforeend', ` <span class="cost">${costSVG(cost)}</span>`);
+    b.setAttribute('aria-label', `${label}, cost ${words}`);
+    return b;
+  }
   function setup(v) {
     if (!v.offer) return [say('Waiting for your opponent to choose.')];
     const group = (title, key, list, max) => {
@@ -63,22 +77,22 @@
   const stats = (p, lead = '', tail = '') => el('p', { className: 'turn', innerHTML: `${lead} ${['gold', 'ore', ...COLORS].map(k => `${num(k === 'gold' || k === 'ore' ? p[k] : p.essence[k])}${icon(k)}`).join(' ')} ${num(`Eggs: ${COLORS.map(c => `${p.eggs[c]} ${c}`).join(', ')}. ${tail}`)}` });
   const iconAction = (key, label, onclick, pressed) => { const b = el('button', { type: 'button', className: 'action', innerHTML: label + icon(key), onclick }); b.setAttribute('aria-label', `${label}${key}`); b.setAttribute('aria-pressed', pressed); return b; };
   const units = p => p.dragons.flatMap(d => [
-    tile(card(d.name, d.img), `${d.health} health, ${d.stamina} stamina${d.location ? `, ${LOC[d.location]}` : ''}`),
+    tile(sized(d, card(d.name, d.img)), `${d.health} health, ${d.stamina} stamina${d.location ? `, ${LOC[d.location]}` : ''}`),
     ...(d.hero ? [tile(card(d.hero.name, d.hero.img), `${d.hero.health} health`), ...d.hero.items.map(i => card(i.name, i.img))] : []),
     ...[...(d.abilities || []), ...((d.hero && d.hero.abilities) || [])].map(x => card(art(x).name, art(x).img))]);
   const holdings = (p, empire) => [...p.mountains.map(m => tile(card(`${m.region} mountain`, m.img), `Level ${m.level}`)), ...(empire ? [card(p.empire.name, p.empire.img)] : []),
     ...p.structures.map(x => tile(card(art(x).name, art(x).img), `Level ${x.level}`)),
     ...p.ballistas.map(x => tile(card(art(x).name, art(x).img), `Level ${x.level}, ammo ${x.ammo}`))];
   // mana cards and eggs ticked here are what the next payment uses
-  const payment = () => ({ mana: picked.mana || [], eggs: Object.fromEntries(COLORS.map(c => [c, (picked.eggs || {})[c] || 0])) });
+  const payment = () => { const e = chosenEggs(); return { mana: picked.mana || [], eggs: Object.fromEntries(COLORS.map(c => [c, plain(c, e)])), dragons: e.filter(x => x.dragon).map(x => x.dragon) }; };
   function purse(me) {
-    const hand = picked.hand || (picked.hand = []), mana = picked.mana || (picked.mana = []), eggs = picked.eggs || (picked.eggs = {});
+    const hand = picked.hand || (picked.hand = []), mana = picked.mana || (picked.mana = []), egg = picked.egg || (picked.egg = []);
     const cards = me.kingdomHand.map((c, i) => card(c.name, c.img, () => {
       if (c.mana) flip(mana, c.id); flip(hand, i);
     }, hand.includes(i)));
-    return [...section('Your kingdom hand', cards),
-      ...section('Your mana reserve', me.reserve.map(c => card(c.name, c.img, () => flip(mana, c.id), mana.includes(c.id)))),
-      bar(...COLORS.filter(c => me.eggs[c]).map(c => action(`Pay with ${eggs[c] || 0} ${c} eggs`, true, () => { eggs[c] = ((eggs[c] || 0) + 1) % (me.eggs[c] + 1); render(); })))];
+    const eggCards = myEggs().map(e => card(e.name, e.img, () => flip(egg, e.id), egg.includes(e.id)));
+    return [...section('Your kingdom hand', [...cards, ...eggCards]),
+      ...section('Your mana reserve', me.reserve.map(c => card(c.name, c.img, () => flip(mana, c.id), mana.includes(c.id))))];
   }
   function cardMoves(me) {
     if ((picked.hand || []).length !== 1) return [];
@@ -102,7 +116,7 @@
         const cost = costOf(x); if (slot === 3) cost.gold = Math.max(0, cost.gold - 1);
         const key = `${lane}:${slot}`;
         const c = card(x.name, x.img, onPick && (() => { picked.buy = key; render(); }), picked.buy === key);
-        return [tile(c, costSVG(cost) + (slot === 3 ? `<b class="off num">-1</b> (${num(m.pileCount)} in pile)` : ''))];
+        return [tile(c, costSVG(cost, slot === 3) + (slot === 3 ? ` (${num(m.pileCount)} in pile)` : ''))];
       });
       const box = el('div', { className: 'lane' });
       box.append(el('strong', { textContent: `${lane === 'buymana' ? 'Mana' : lane} lane` }), ...row);
@@ -111,27 +125,28 @@
     return [grid];
   }
   function kingdom(v, me) {
-    const waiting = v.ready[v.seat], color = c => DRAGON_CARDS.find(d => d.name === c);
-    const hatching = COLORS.flatMap(c => {
-      const byType = {};
-      me.clutch[c].filter(Boolean).forEach(n => { byType[color(n).type] = byType[color(n).type] || n; });
-      return Object.entries(byType).flatMap(([type, n]) => ['deploy', 'trainer'].map(to =>
-        act(`Hatch ${n} (${to})`, 'hatch', { color: c, type, to, mana: payment().mana, eggs: payment().eggs[c] })));
+    const picks = chosenEggs();
+    // each selected dragon egg can be hatched; the other selected eggs help pay
+    const hatching = picks.filter(e => e.dragon).flatMap(e => {
+      const args = to => ({ color: e.color, name: e.dragon, to, mana: payment().mana, eggs: plain(e.color, picks), dragons: named(e.color, picks).filter(n => n !== e.dragon) });
+      return [act(`Hatch and deploy ${e.dragon}`, 'hatch', args('deploy')), act(`Hatch ${e.dragon} to trainer (2 gold)`, 'hatch', args('trainer'))];
     });
     const burning = COLORS.map(c => {
-      const { mana, eggs } = payment();
-      const have = me.kingdomHand.concat(me.reserve).filter(x => mana.includes(x.id)).reduce((n, x) => n + manaIn(x, c), 0) + eggs[c];
-      return act(`Burn for 2 ${c} mana`, 'burnMana', { color: c, mana, eggs: eggs[c], essence: 3 * Math.max(0, 2 - have) });
+      const { mana } = payment(), eggs = plain(c, picks), dragons = named(c, picks);
+      const have = me.kingdomHand.concat(me.reserve).filter(x => mana.includes(x.id)).reduce((n, x) => n + manaIn(x, c), 0) + eggs + dragons.length;
+      return act(`Burn for 2 ${c} mana`, 'burnMana', { color: c, mana, eggs, dragons, essence: 3 * Math.max(0, 2 - have) });
     });
-    if (waiting) return [say('Waiting for your opponent to finish.')];
-    if (v.needEgg) return [say('You have no dragon. Choose a mountain to draw an egg from.'),
-      bar(...me.mountains.map((m, i) => act(`Draw egg: ${m.region} mountain`, 'chooseEgg', { index: i }))), ...section('Your mountains', me.mountains.map(m => card(`${m.region} mountain`, m.img)))];
+    const deck = [bar(action(showDeck ? 'Hide combat deck' : 'Show combat deck', true, () => { showDeck = !showDeck; render(); })),
+      ...(showDeck ? section(`Your combat deck (${(me.deck || []).length})`, (me.deck || []).map(x => card(x.name, x.img))) : [])];
+    if (v.ready[v.seat]) return [lead('Waiting for your opponent to finish.'), ...deck];
+    if (v.needEgg) return [lead('You have no dragon. Choose a mountain to draw an egg from.'),
+      bar(...me.mountains.map((m, i) => act(`Draw egg: ${m.region} mountain`, 'chooseEgg', { index: i }))), ...section('Your mountains', me.mountains.map(m => card(`${m.region} mountain`, m.img))), ...deck];
     return [...purse(me), bar(...cardMoves(me)), bar(act('Advance empire lane', 'advanceLane', {}), ...burning, ...hatching,
-      ...me.trainer.map((d, i) => act(`Deploy ${d.name}`, 'deploy', { index: i }))), act('Finish kingdom phase', 'done', {}), ...market(v)];
+      ...me.trainer.map((d, i) => act(`Deploy ${d.name}`, 'deploy', { index: i }))), act('Finish kingdom phase', 'done', {}), ...deck];
   }
   function buy(v, me) {
     const mine = v.buy.turn === v.seat, advancing = v.buy.step === 'advance';
-    const head = [say(`${mine ? 'Your turn' : "Opponent's turn"}: ${advancing ? 'advance a lane' : 'buy, upgrade or skip'}. ${v.buy.note}`)];
+    const head = [lead(`${mine ? 'Your turn' : "Opponent's turn"}: ${advancing ? 'advance a lane' : 'buy, upgrade or skip'}. ${v.buy.note}`)];
     if (advancing) return [...head, bar(...LANES.map(lane => act(`Advance ${lane}`, 'buyAdvance', { lane }, mine))), ...market(v)];
     const [lane, slot] = picked.buy ? picked.buy.split(':') : [];
     const chosen = lane && (slot === '3' ? v.market[lane].pileTop : v.market[lane].slots[slot]);
@@ -139,44 +154,47 @@
     const buttons = chosen && chosen.kind === 'ballista' && me.ballistas.length >= 3
       ? me.ballistas.map((b, r) => act(`Buy, replacing ${art(b).name}`, 'buy', purchase({ replace: r }), mine))
       : [act('Buy', 'buy', purchase(), mine && !!chosen)];
-    const up = (type, list, label) => list.map((x, index) => act(`Upgrade ${label(x)}`, 'buy', { type, index, pay: payment() }, mine));
-    return [...head, bar(...buttons, act('Skip', 'buy', { type: 'skip' }, mine)),
+    const up = (type, list, label) => list.map((x, index) => costly(`Upgrade ${label(x)}`, type === 'upgradeBallista' ? ACTION_COSTS.upgradeBallista(x) : ACTION_COSTS[type], 'buy', { type, index, pay: payment() }, mine));
+    const ballista = me.ballistas.length >= 3
+      ? me.ballistas.map((x, r) => costly(`Buy ballista, replacing ${art(x).name}`, ACTION_COSTS.ballista, 'buy', { type: 'buyBallista', replace: r }, mine))
+      : [costly('Buy ballista', ACTION_COSTS.ballista, 'buy', { type: 'buyBallista' }, mine)];
+    return [...head, bar(...buttons, ...ballista, act('Skip', 'buy', { type: 'skip' }, mine)),
       bar(...up('upgradeStructure', me.structures, x => art(x).name), ...up('upgradeBallista', me.ballistas, x => art(x).name), ...up('upgradeMountain', me.mountains, x => `${x.region} mountain`),
-        ...me.ballistas.map((x, index) => act(`Ammo for ${art(x).name}`, 'buy', { type: 'ammo', index }, mine))),
+        ...me.ballistas.map((x, index) => costly(`Ammo for ${art(x).name}`, ACTION_COSTS.ammo, 'buy', { type: 'ammo', index }, mine))),
       ...market(v, mine), bar(action(picked.pay ? 'Hide mana and eggs' : 'Pay with mana cards or eggs', true, () => { picked.pay = !picked.pay; render(); })), ...(picked.pay ? purse(me) : [])];
   }
   function flying(v, me) {
     const places = v.locations, seen = [card('Mountain', places.mountain.img), card(places.explore.name, places.explore.img), card(places.seek.name, places.seek.img)];
     const top = section('This round', seen);
     if (v.defend.some(Boolean)) {
-      if (!v.defend[v.seat]) return [say('Waiting for your opponent to decide on defence.'), ...top];
+      if (!v.defend[v.seat]) return [lead('Waiting for your opponent to decide on defence.'), ...top];
       const back = picked.back || (picked.back = []);
-      return [say('Your empire is under attack. Keep your plans, or pick who returns (1 stamina, free if resting).'), ...top,
+      return [lead('Your empire is under attack. Keep your plans, or pick who returns (1 stamina, free if resting).'), ...top,
         bar(...me.dragons.map((d, i) => { const b = action(`${d.name}: ${LOC[d.location]}`, d.location === 'rest' || d.stamina > 0, () => flip(back, i)); b.setAttribute('aria-pressed', back.includes(i)); return b; })),
         act(back.length ? 'Return to defend' : me.dragons.some(d => d.location === 'attack') ? 'Keep raiding' : 'Do not return', 'defend', { units: back })];
     }
-    if (v.submitted[v.seat]) return [say('Orders sent. Waiting for your opponent.'), ...top];
+    if (v.submitted[v.seat]) return [lead('Orders sent. Waiting for your opponent.'), ...top];
     const orders = picked.orders || (picked.orders = []);
     const choices = me.dragons.map((d, i) => bar(el('strong', { textContent: `${d.name}: ${d.stamina}/${d.maxStamina || 4} stamina available` }), ...Object.entries(FLY_COST).map(([to, cost]) => {
       const b = action(to === 'rest' ? 'Rest: restores stamina to full' : `${LOC[to]} (${cost})`, to === 'rest' || (d.stamina >= cost && d.stamina > 0), () => { orders[i] = to; render(); });
       b.setAttribute('aria-pressed', orders[i] === to); return b;
     })));
-    return [say('Send each dragon. Your opponent sees this only after both have sent.'), ...top, ...choices,
+    return [lead('Send each dragon. Your opponent sees this only after both have sent.'), ...top, ...choices,
       act('Send orders', 'fly', { orders }, me.dragons.every((d, i) => orders[i]))];
   }
   const TALENTS = ['Zabimarus', 'Helshingel', "Kel'zarak", 'Kazefal', 'Maleoron', 'Gelaynn', 'Quinnwar', 'Wyllemion', "Glynn'gim"];
   const battleLog = (v, lines = v.journal) => { const d = el('div', { className: 'log', role: 'log', tabIndex: 0 }); d.append(...lines.map(t => el('div', { textContent: t }))); return d; };
   // enemy on top, played cards in the middle, you at the bottom
-  const winged = d => { const w = el('div', { className: 'dragon-wrap' }); w.append(card(d.name, d.img)); altitudeWing(w, d, true); return w; };
+  const winged = (d, inCombat) => { const w = el('div', { className: inCombat ? 'dragon-wrap' : '' }); w.append(card(d.name, d.img)); altitudeWing(w, d, inCombat); return sized(d, w); };
   // Abilities and magic items sit beside their owner; cards of one type overlap.
   const stack = list => { if (!list.length) return []; const d = el('div', { className: 'stack' }); d.append(...list.map(x => card(x.name, x.img))); return [d]; };
-  const owner = (body, caption, items = []) => { const g = el('div', { className: 'owner' }); g.append(tile(body === 'dragon' ? winged(caption.d) : card(caption.d.name, caption.d.img), caption.text), ...stack((caption.d.abilities || []).map(art)), ...stack(items)); return g; };
+  const owner = (body, caption, items = [], inCombat = true) => { const g = el('div', { className: 'owner' }); g.append(tile(body === 'dragon' ? winged(caption.d, inCombat) : card(caption.d.name, caption.d.img), caption.text), ...stack((caption.d.abilities || []).map(art)), ...stack(items)); return g; };
   // one side of the combat screen: units, then deck, discard and last revealed; structures outside the deck
-  function zone(v, i, indexes, defends) {
+  function zone(v, i, indexes, defends, inCombat = true) {
     const p = v.players[i], own = i === v.seat;
     const r = el('div', { className: 'row mid' });
     r.append(...indexes.map(n => p.dragons[n]).filter(Boolean).flatMap(d => [
-      owner('dragon', { d, text: num(`${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`) }),
+      owner('dragon', { d, text: num(`${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`) }, [], inCombat),
       ...(d.hero ? [owner('hero', { d: d.hero, text: num(`${d.hero.health} health`) + (defends ? ' <b>+1 defence</b>' : '') }, d.hero.items)] : [])]));
     const slot = (label, x) => { const s = el('div', { className: 'slot' }); s.append(el('span', { innerHTML: num(label) }), ...(x ? [card(x.name, x.img)] : [])); return s; };
     const built = [...p.structures, ...p.ballistas].map(art);
@@ -187,7 +205,7 @@
   }
   function raidScreen(v, me) {
     const R = v.raid, mine = R.riders.find(x => x.player === v.seat), sel = picked.cards || (picked.cards = []), one = sel[0];
-    const side = i => { const x = R.riders.find(y => y.player === i); return zone(v, i, x ? [x.unit] : [], false); };
+    const side = i => { const x = R.riders.find(y => y.player === i); return zone(v, i, x ? [x.unit] : [], false, false); };
     const color = picked.color || 'red', row = R.reward || {}, b = [];
     let title = 'Raid';
     if (R.phase === 'play') {
@@ -217,11 +235,12 @@
         else b.push(say('Waiting for the raid to be finished.'));
       }
     }
-    return [say(`${v.locations.explore.name}. ${title}.`), side(1 - v.seat), battleLog(v, R.log), side(v.seat), bar(...b),
+    return [lead(`${v.locations.explore.name}. ${title}.`), side(1 - v.seat), battleLog(v, R.log), side(v.seat), bar(...b),
       ...section('Your hand (click to select)', R.hand.map(c => drawn(card(c.name, c.img, () => { picked.cards = sel.includes(c.id) ? [] : [c.id]; render(); }, sel.includes(c.id)), c.id)))];
   }
   function fight(v, me) {
     const f = v.fight, mine = f.active === v.seat, foe = v.players[1 - v.seat];
+    if (f.held && picked.cards) picked.cards = picked.cards.filter(id => id !== f.held);
     const sel = picked.cards || (picked.cards = []), one = sel[0], held = me.hand.filter(c => sel.includes(c.id));
     const at = f.attack;
     const arena = () => {
@@ -250,9 +269,9 @@
       } else if (st.at === 'resist' && !mine) b.push(act('Resist', 'resist', {}), act('Resist with bond token', 'resist', { bond: true }), act('Do not resist', 'resist', { resist: false }));
       else b.push(say('Waiting for your opponent’s damage choice.'));
     } else if (v.left && mine) {
-      b.push(act(`Draw from deck (${v.left} left)`, 'drawOne', { from: 'deck' }), act('Draw from mana reserve', 'drawOne', { from: 'mana' }), act('Finish drawing', 'finishDraw', {}));
-    } else if (v.reflex) {
-      if (v.reflex.seat === v.seat) b.push(act(`Draw from deck (${v.reflex.left} left)`, 'reflexDraw', { from: 'deck' }), act('Draw from mana reserve', 'reflexDraw', { from: 'mana' }), act('Finish drawing', 'finishDraw', {}));
+      b.push(act(`Draw from deck (${v.left} left)`, 'drawOne', { from: 'deck' }), ...(me.reserve.length ? [act('Draw from mana reserve', 'drawOne', { from: 'mana' })] : []), act('Finish drawing', 'finishDraw', {}));
+    } else if (v.reflex && !(mine && at)) {
+      if (v.reflex.seat === v.seat) b.push(act(`Draw from deck (${v.reflex.left} left)`, 'reflexDraw', { from: 'deck' }), ...(me.reserve.length ? [act('Draw from mana reserve', 'reflexDraw', { from: 'mana' })] : []), act('Finish drawing', 'finishDraw', {}));
       else b.push(say('Your opponent is drawing reflex cards.'));
     } else if (picked.ab) {
       const { i, x } = picked.ab, info = art(x), slug = x.id.split('_')[1], use = (label, extra) => act(label, 'ability', { dragon: i, slug: x.id, card: card1, mana, ...extra }, reachable(extra));
@@ -275,7 +294,7 @@
         return two.length > 1 ? two.map((c, k) => act(`Ride with ${n}: ${c.name} (${k ? 'extra card' : 'top card'})`, 'chase', { dragon: i, extra: k === 1 })) : [act(`Ride with ${n}`, 'chase', { dragon: i })]; }),
         act('Skip', 'chase', { dragon: null }));
     } else if (at) {
-      if (mine) b.push(act('Play attack card', 'card', { card: one }, !!one && !at.committed), act('End attack', 'endAttack', {}, !at.committed));
+      if (mine) b.push(act('Play attack card', 'card', { card: one }, !!one && !at.committed), act('End attack', 'endAttack', {}, !at.committed && !v.reflex), ...(v.reflex ? [say('Your opponent is drawing reflex cards.')] : []));
       else b.push(act('Play defence card', 'card', { card: one }, !!one && at.committed), act('Skip defence', 'card', { card: null }, at.committed));
     } else if (mine && f.unit === null) {
       b.push(...f.units[v.seat].flatMap(i => act(`Start turn: ${me.dragons[i].name}`, 'draw', { dragon: i })));
@@ -299,8 +318,8 @@
       if (d.name === 'Helshingel') me.discard.forEach(c => b.push(act(`Helshingel: retrieve ${c.name}`, 'dragonTalent', { dragon: i, card: c.id })));
       else if (TALENTS.includes(d.name)) b.push(act(`Dragon talent: ${d.name}`, 'dragonTalent', { dragon: i, card: one }));
     });
-    return [say(`Fight at: ${f.where}. ${mine ? 'Your turn.' : "Opponent's turn."}`), zone(v, 1 - v.seat, f.units[1 - v.seat], f.active !== 1 - v.seat),
-      arena(), zone(v, v.seat, f.units[v.seat], f.active !== v.seat), bar(...b), ...section('Your hand (click to select)', me.hand.map(c => drawn(card(c.name, c.img, () => flip(sel, c.id), sel.includes(c.id)), c.id)))];
+    return [lead(`Fight at: ${f.where}. ${mine ? 'Your turn.' : "Opponent's turn."}`), zone(v, 1 - v.seat, f.units[1 - v.seat], f.active !== 1 - v.seat),
+      arena(), zone(v, v.seat, f.units[v.seat], f.active !== v.seat), bar(...b), ...section('Your hand (click to select)', me.hand.map(c => { const b = drawn(card(c.name, c.img, c.id === f.held ? null : () => flip(sel, c.id), sel.includes(c.id)), c.id); if (c.id === f.held) { b.classList.add('locked'); b.disabled = true; } return b; }))];
   }
   function combat(v, me) {
     if (v.fight) return fight(v, me);
@@ -319,16 +338,17 @@
     const seeker = me.dragons.findIndex(d => d.location === 'seek');
     if (v.peek) raid.push(...section('Top of the deck', v.peek.map(c => card(c.name, c.img))), bar(act('Keep this order', 'seek', { dragon: seeker, order: [0, 1] }), act('Swap them', 'seek', { dragon: seeker, order: [1, 0] }, v.peek.length > 1)));
     else if (seeker >= 0 && v.locations.seek.reward.reorder) raid.push(bar(...LANES.map(lane => act(`Look at ${lane} deck`, 'peek', { lane }))));
-    return [battleLog(v), say(v.ready[v.seat] ? 'Waiting for your opponent.' : 'Claim rewards and raid, then finish.'), bar(...b), ...raid, act('Finish combat phase', 'done', {}, !v.ready[v.seat])];
+    return [battleLog(v), lead(v.ready[v.seat] ? 'Waiting for your opponent.' : 'Claim rewards and raid, then finish.'), bar(...b), ...raid, act('Finish combat phase', 'done', {}, !v.ready[v.seat])];
   }
   function levelup(v, me) {
     const b = me.dragons.flatMap((d, i) => [
       act(`${d.name}: reflexes (2 XP, has ${d.experience})`, 'raiseStat', { dragon: i, who: 'dragon', stat: 'reflexes' }),
-      ...['large', 'huge', 'gigantic'].map(size => act(`Grow ${d.name} ${size}`, 'grow', { dragon: i, size, pay: payment() })),
+      ...['large', 'huge', 'gigantic'].map(size => { const color = Object.keys(HATCH).find(k => HATCH[k].includes(d.type));
+        return costly(`Grow ${d.name} ${size} (${SIZES[size].xp} XP)`, mkCost(0, 0, { [color]: SIZES[size].essence }), 'grow', { dragon: i, size, pay: payment() }); }),
       ...(d.hero ? ['command', 'ride', 'raid'].map(stat => act(`${d.hero.name}: ${stat} (2 XP, has ${d.hero.experience})`, 'raiseStat', { dragon: i, who: 'hero', stat })) : []),
-      ...['hero', 'dragon'].flatMap(who => (((who === 'hero' ? d.hero : d) || {}).abilities || []).map(x => act(`Upgrade ${art(x).name}`, 'upgrade', { dragon: i, who, ability: x.id })))]);
-    const other = say(v.ready[1 - v.seat] ? 'Your opponent has finished levelling up.' : 'Your opponent is levelling up at the same time.');
-    if (v.ready[v.seat]) return [say('You have finished. Waiting for your opponent.'), other];
+      ...['hero', 'dragon'].flatMap(who => (((who === 'hero' ? d.hero : d) || {}).abilities || []).map(x => act(`Upgrade ${art(x).name} (${art(x).passive ? 2 : 1} XP)`, 'upgrade', { dragon: i, who, ability: x.id })))]);
+    const other = lead(v.ready[1 - v.seat] ? 'Your opponent has finished levelling up.' : 'Your opponent is levelling up at the same time.');
+    if (v.ready[v.seat]) return [lead('You have finished. Waiting for your opponent.'), other];
     return [other, bar(...b), act('Finish level up', 'done', {}), ...purse(me)];
   }
   const restart = v => bar(act(v.again[v.seat] ? 'Restart requested' : v.again[1 - v.seat] ? 'Accept restart' : 'Restart game', 'restart', {}, !v.again[v.seat]));
@@ -336,16 +356,23 @@
     if (v.winner !== null) return [say(v.winner === 'draw' ? 'The game is a draw.' : v.winner === v.seat ? 'You win.' : 'Your opponent wins.'), restart(v)];
     const me = v.players[v.seat], foe = v.players[1 - v.seat];
     const steps = { kingdom, buy, fly: flying, combat, levelup };
-    const head = el('p', { className: 'turn', innerHTML: num(`Round ${v.round}. Dominance: ${v.dominance * (v.seat ? -1 : 1)}.`) });
-    if (v.raid) return [head, ...raidScreen(v, me), restart(v)];
-    if (v.fight) return [head, ...fight(v, me), restart(v)];
+    const head = el('p', { className: 'turn round' });
+    head.append(el('span', { innerHTML: num(`Round ${v.round}.`) }), el('img', { className: 'dom', src: DOMINANCE_ICON, alt: 'Dominance' }),
+      el('span', { innerHTML: num(`${v.dominance * (v.seat ? -1 : 1)}`) }));
+    const lift = body => { // the screen's explanation joins the round line
+      const isLead = n => n.classList.contains('lead');
+      head.append(...body.filter(isLead).map(n => el('span', { textContent: n.textContent })));
+      return [head, ...body.filter(n => !isLead(n)), restart(v)];
+    };
+    if (v.raid) return lift(raidScreen(v, me));
+    if (v.fight) return lift(fight(v, me));
     const rich = ['kingdom', 'buy', 'levelup'].includes(v.phase), home = v.phase === 'kingdom';
-    return [head, ...(rich ? [stats(me)] : []), ...(v.phase === 'combat' && !v.fight ? v.log.map(say) : []), ...steps[v.phase](v, me),
+    return lift([...(rich ? [stats(me)] : []), ...(v.phase === 'combat' && !v.fight ? v.log.map(say) : []), ...steps[v.phase](v, me),
       // the buy screen has no empire card, dragons or heroes
       ...(v.phase === 'buy' ? [...section('Your buildings', holdings(me, false)), ...section("Opponent's buildings", holdings(foe, false))]
-        : [...section('Your units', units(me)), ...section('Your empire', holdings(me, home)),
+        : [...section('Your units', units(me)), ...(home && !v.ready[v.seat] && !v.needEgg ? market(v) : []), ...section('Your empire', holdings(me, home)),
           ...(rich ? [stats(foe, 'Opponent:', `Kingdom hand ${foe.kingdomCount}, trainer ${foe.trainerCount}.`)] : []),
-          ...section("Opponent's units", units(foe)), ...section("Opponent's empire", holdings(foe, home))]), restart(v)];
+          ...section("Opponent's units", units(foe)), ...section("Opponent's empire", holdings(foe, home))])]);
   }
 
   let browse = null, phaseSeen = '';
@@ -370,6 +397,7 @@
       p === phase ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current');
       b.disabled = !(view && view.stage === 'play' && (p === phase || ['kingdom', 'buy', 'fly', 'levelup'].includes(p)));
       b.setAttribute('aria-pressed', p === browse);
+      b.hidden = p === 'setup' && !!view && view.stage === 'play';
     });
     const scroll = () => board.querySelectorAll('.log').forEach(d => { d.scrollTop = d.scrollHeight; });
     queueMicrotask(scroll);

@@ -269,6 +269,9 @@ const LOCATIONS = {
     { id: 'nexus', name: 'Wyrmheart Nexus', img: './seek_nexus.png', reward: { dominance: 1, reorder: 2 } },
     { id: 'library', name: 'The Library of Nigil', img: './seek_library.png', reward: { xp: 2 } },
   ] };
+// Shown left of each dragon, and in place of the word "Dominance".
+const SIZE_ICONS = Object.fromEntries(['medium', 'large', 'huge', 'gigantic'].map(size => [size, `./size_icon_${size}.svg`]));
+const DOMINANCE_ICON = './dominance.png';
 const variants = n => ['', '_2', '_3'].map(x => `./${n}${x}.png`);
 const MOUNTAINS = { volcanic: { name: 'Vulcanic Mountain', location: './location_vulcanomountains.png', variants: variants('vulcanicmountains') },
   ultra: { name: 'Ultra Mountain', location: './location_ultramountains.png', variants: variants('ultramountains') }, dome: { name: 'Dome Mountain', location: './location_domemountains.png', variants: ['./domemountains.png', './domemountains_2.png', './domemountains_3.png'] } };
@@ -295,7 +298,7 @@ const STRUCTURE_BACK = './structure_back.png';
 
 function allImagePaths() {
   return [].concat(CARDS.map(c => c.img), DRAGON_CARDS.map(d => d.img), HEROES.map(h => h.img), [IMAGES.heroBack, IMAGES.manaBack, IMAGES.exploreBack, IMAGES.empireBorder],
-    Object.values(IMAGES.eggs), EMPIRES.map(e => e.img), Object.values(MOUNTAINS).flatMap(m => [...m.variants, m.location]), Object.values(LOCATIONS).flat().map(l => l.img), STRUCTURES.map(s => s.img), [STRUCTURE_BACK], MANA_CARDS.map(m => m.img), MAGIC_ITEMS.map(m => m.img), Object.values(ICON_FILES), ABILITIES.map(a => a.img), [ABILITY_BACK, MAGIC_ITEM_BACK]);
+    Object.values(IMAGES.eggs), EMPIRES.map(e => e.img), Object.values(MOUNTAINS).flatMap(m => [...m.variants, m.location]), Object.values(LOCATIONS).flat().map(l => l.img), STRUCTURES.map(s => s.img), [STRUCTURE_BACK], MANA_CARDS.map(m => m.img), MAGIC_ITEMS.map(m => m.img), Object.values(ICON_FILES), ABILITIES.map(a => a.img), [ABILITY_BACK, MAGIC_ITEM_BACK], Object.values(SIZE_ICONS), [DOMINANCE_ICON]);
 }
 
 // ---- Buyable ability cards ----
@@ -416,6 +419,26 @@ function resolveClash(att, def, kind) {
   }
   return { winner: att.card.color !== def.card.color ? 'attacker' : 'defender', reason: 'color tie-break' };
 }
+// Adds a named bonus to one side. late = added after the cards were revealed.
+function addBoost(side, n, label, tag, late) {
+  side.boost = (side.boost || 0) + n;
+  side.parts = [...(side.parts || []), [n, label, tag]]; // new array: copies of a side must not share it
+  if (late) side.late = true;
+}
+// Every bonus in a side's total, as [amount, source].
+function clashParts(side, kind, isAtt) {
+  const h = side.player.hero, stat = kind === 'ride' ? h.ride : kind === 'raid' ? h.raid : 0, b = side.card.bonus;
+  const own = b && b.kind === kind && (!b.as || b.as === (isAtt ? 'attack' : 'defence'));
+  return [...(stat ? [[stat, `hero ${kind}`]] : []), ...(own ? [[1, side.card.name]] : []), ...(side.parts || [])];
+}
+const bonusText = parts => (parts.length ? ` (bonus: ${parts.map(([n, label]) => `${n > 0 ? '+' : ''}${n} from ${label}`).join(', ')})` : '');
+const powerText = (name, total, parts) => `${name} power ${total}${bonusText(parts)}`;
+function clashLine(att, def, kind) {
+  const text = (s, isAtt) => (s ? powerText(s.card.name, clashScore(s, kind, isAtt), clashParts(s, kind, isAtt)) : 'no card');
+  const r = resolveClash(att, def, kind);
+  const tie = r.reason === 'type tie-break' ? ' Tie broken by class.' : r.reason === 'color tie-break' ? ' Tie broken by color.' : '';
+  return `attack ${text(att, true)} against defence ${text(def, false)}. ${r.winner === 'attacker' ? 'The attack succeeds.' : 'The defence holds.'}${tie}`;
+}
 
 // ---- Structures ----
 // A player's structures: [{ id, level }] plus ammo for ballistas. p.played = every battle card they played this turn.
@@ -449,7 +472,7 @@ function resolveStructures({ clashes, kind, attacker, defender, chooseAttacker, 
       if (!eligible.length) continue;
       const picks = [...new Set(choose(s, eligible, out) || [])];
       if (picks.length > s.level || picks.some(i => !eligible.includes(i))) throw new Error(`Bad targets for ${def.name}`);
-      picks.forEach(i => { out[i][key].boost = (out[i][key].boost || 0) + def.amount; });
+      picks.forEach(i => addBoost(out[i][key], def.amount, def.name, '', true));
       if (picks.length) s.used = true;
     }
   }
@@ -530,7 +553,7 @@ const mkCost = (gold, ore = 0, essence = {}) => ({ gold, ore, essence });
 const ELEMENT_COLOR = { fire: 'red', divine: 'red', ice: 'blue', electricity: 'blue', enervation: 'green' };
 const ACTION_COSTS = {
   upgradeStructure: mkCost(2, 2), upgradeMountain: mkCost(2, 2), ammo: mkCost(1), // ammo: +2 for 1 gold
-  trainer: mkCost(2),
+  trainer: mkCost(2), ballista: mkCost(2), // plain ballista bought directly
   upgradeBallista: b => mkCost(2, 0, b.element ? { [ELEMENT_COLOR[b.element]]: 1 } : {}),
 };
 function costOf(item) {
@@ -542,17 +565,18 @@ function costOf(item) {
   return mkCost(item.power + 1, 0, item.cls === 'dragon' ? { [item.color]: item.power } : {});
 }
 // Cost strip to overlay on a card: one icon and number per resource.
-function costSVG(cost) {
-  const parts = [['gold', cost.gold], ['ore', cost.ore], ...Object.entries(cost.essence)].filter(([, n]) => n);
+// discount: draw a green -1 on the upper left of the coin, clear of the number at the lower right.
+function costSVG(cost, discount = false) {
+  const parts = [['gold', cost.gold], ['ore', cost.ore], ...Object.entries(cost.essence)].filter(([k, n]) => n || (discount && k === 'gold'));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${64 * parts.length || 64} 64">` + parts.map(([k, n], i) =>
-    `<g transform="translate(${64 * i})">${ICONS[k].replace('<svg ', '<svg width="64" height="64" ')}<text x="48" y="60" font-size="42" font-weight="bold" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">${n}</text></g>`).join('') + '</svg>';
+    `<g transform="translate(${64 * i})">${ICONS[k].replace('<svg ', '<svg width="64" height="64" ')}<text x="48" y="60" font-size="42" font-weight="bold" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">${n}</text>${discount && k === 'gold' ? '<text x="19" y="25" font-size="32" font-weight="bold" fill="#3ddc5a" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">-1</text>' : ''}</g>`).join('') + '</svg>';
 }
 
 // Mana a card gives in one color: its power, or 1 for each color of a dual card.
 const manaIn = (card, color) => (!card.colors.includes(color) ? 0 : card.colors.length > 1 ? 1 : card.power);
 
 // ---- Payment ----
-// pay = { mana: [ids from kingdom hand or mana reserve], eggs: { color: n } }. 1 mana (from a card) or 1 egg covers 3 essence, so a 2-mana card covers 6.
+// pay = { mana: [ids from kingdom hand or mana reserve], eggs: { color: n }, dragons: [dragon egg names] }. 1 mana (from a card) or 1 egg covers 3 essence, so a 2-mana card covers 6.
 function takeMana(p, ids) {
   const pool = p.kingdomHand.concat(p.manaDeck);
   return [...new Set(ids)].map(id => { const c = pool.find(x => x.id === id && x.mana); if (!c) throw new Error(`No mana card ${id}`); return c; });
@@ -569,42 +593,61 @@ function spendEggs(p, color, n) {
   }
   p.eggs[color] -= n;
 }
+// Spends the chosen dragon eggs of one color.
+function spendNamed(p, color, names) {
+  names.forEach(name => {
+    const i = p.clutch[color].indexOf(name);
+    need(i >= 0, `No dragon egg ${name}`);
+    p.spentEggs.push([color, p.clutch[color].splice(i, 1)[0]]);
+    p.eggs[color] -= 1;
+  });
+}
 function payCost(p, cost, pay = {}) {
   if (p.gold < cost.gold || p.ore < cost.ore) throw new Error('Not enough gold or ore');
-  const cards = takeMana(p, pay.mana || []), free = cards.slice(), use = {};
+  const cards = takeMana(p, pay.mana || []), free = cards.slice(), use = {}, dragons = [...new Set(pay.dragons || [])];
+  if (!dragons.every(n => n && COLORS.some(c => p.clutch[c].includes(n)))) throw new Error('No such dragon egg');
   for (const color of COLORS) {
-    let need = cost.essence[color] || 0;
-    const eggs = (pay.eggs && pay.eggs[color]) || 0;
-    if (eggs > p.eggs[color]) throw new Error('Not enough eggs');
-    need -= 3 * eggs;
-    for (let i = free.length - 1; i >= 0 && need > 0; i--) if (manaIn(free[i], color)) { need -= 3 * manaIn(free[i], color); free.splice(i, 1); }
-    use[color] = { eggs, essence: Math.max(0, need) };
+    let short = cost.essence[color] || 0;
+    const eggs = (pay.eggs && pay.eggs[color]) || 0, named = dragons.filter(n => p.clutch[color].includes(n));
+    if (eggs + named.length > p.eggs[color]) throw new Error('Not enough eggs');
+    short -= 3 * (eggs + named.length);
+    for (let i = free.length - 1; i >= 0 && short > 0; i--) if (manaIn(free[i], color)) { short -= 3 * manaIn(free[i], color); free.splice(i, 1); }
+    use[color] = { eggs, named, essence: Math.max(0, short) };
     if (use[color].essence > p.essence[color]) throw new Error(`Not enough ${color} essence`);
   }
   if (free.length) throw new Error('Unneeded mana card offered');
   p.gold -= cost.gold; p.ore -= cost.ore;
-  COLORS.forEach(c => { spendEggs(p, c, use[c].eggs); p.essence[c] -= use[c].essence; });
+  COLORS.forEach(c => { spendNamed(p, c, use[c].named); spendEggs(p, c, use[c].eggs); p.essence[c] -= use[c].essence; });
   removeCards(p, cards);
 }
 
 // ---- Hatching ----
-// Needs 2 mana of the egg's color: a mana card gives its mana of that color, an egg 1, 3 essence 1.
-// The egg being hatched is separate from any eggs spent as payment. to: 'deploy' | 'trainer'.
-function hatch(p, color, { mana = [], eggs = 0, to = 'deploy', type } = {}) {
-  if (p.eggs[color] < 1 + eggs) throw new Error('Not enough eggs');
+// The egg cards a player holds (every card drawn from a mountain). They are part of the kingdom hand.
+// clutch[color] stores them: a dragon name, or null for an unhatchable egg.
+function eggCards(p) {
+  return COLORS.flatMap(color => p.clutch[color].map((dragon, i) => {
+    const card = dragon && DRAGON_CARDS.find(d => d.name === dragon);
+    return { id: `egg_${color}_${dragon || i}`, egg: true, color, dragon, name: dragon || `${color} egg`, img: card ? card.img : IMAGES.eggs[color] };
+  }));
+}
+// Needs 2 mana of the egg's color: a mana card gives its mana of that color, another egg 1, 3 essence 1.
+// name = the dragon egg to hatch. eggs = unhatchable eggs spent, dragons = dragon eggs spent. to: 'deploy' | 'trainer'.
+function hatch(p, color, { mana = [], eggs = 0, dragons = [], to = 'deploy', type, name } = {}) {
+  const chosen = p.clutch[color].find(n => n && (name ? n === name : !dragons.includes(n) && (!type || DRAGON_CARDS.find(d => d.name === n).type === type)));
+  if (!chosen) throw new Error('No hatchable egg');
+  if (dragons.includes(chosen) || new Set(dragons).size !== dragons.length || !dragons.every(n => n && p.clutch[color].includes(n))) throw new Error('Bad egg payment');
+  if (p.eggs[color] < 1 + eggs + dragons.length) throw new Error('Not enough eggs');
   const cards = takeMana(p, mana);
   if (cards.some(c => !c.colors.includes(color))) throw new Error('Wrong mana color');
-  const points = cards.reduce((s, c) => s + 3 * manaIn(c, color), 0) + 3 * eggs;
+  const points = cards.reduce((s, c) => s + 3 * manaIn(c, color), 0) + 3 * (eggs + dragons.length);
   const essence = Math.max(0, 6 - points);
   if (essence > p.essence[color]) throw new Error('Not enough mana or essence to hatch');
   if (to === 'deploy' && p.dragons.length >= 3) throw new Error('3 dragons already deployed');
   if (to === 'trainer' && p.gold < ACTION_COSTS.trainer.gold) throw new Error('Trainer costs 2 gold');
-  const at = p.clutch[color].findIndex(n => n && (!type || DRAGON_CARDS.find(d => d.name === n).type === type));
-  if (at < 0) throw new Error('No hatchable egg');
-  const card = DRAGON_CARDS.find(d => d.name === p.clutch[color][at]);
+  const card = DRAGON_CARDS.find(d => d.name === chosen);
   const dragon = { ...card, size: 'medium', health: 6, maxHealth: 6, stamina: 4, reflexes: 2, ride: 4, resist: {}, experience: 0 };
-  p.clutch[color].splice(at, 1); p.eggs[color] -= 1;
-  spendEggs(p, color, eggs); p.essence[color] -= essence;
+  p.clutch[color].splice(p.clutch[color].indexOf(chosen), 1); p.eggs[color] -= 1;
+  spendNamed(p, color, dragons); spendEggs(p, color, eggs); p.essence[color] -= essence;
   removeCards(p, cards);
   if (to === 'trainer') { p.gold -= ACTION_COSTS.trainer.gold; p.trainer.push(dragon); } else p.dragons.push(dragon);
   return dragon;
@@ -643,9 +686,12 @@ const MAGIC_ITEMS = [
 ];
 const MAGIC_ITEM_BACK = './magic_item_back.png';
 const gear = (u, key) => ((u.hero && u.hero.items) || []).find(x => x[key]);
-// Power bonus from magic rings and from Eghae (green) or Feben (knight).
-const colorBonus = (u, card) => ((u.hero && u.hero.items) || []).filter(x => x.colorBoost === card.color).length
-  + (u.fx && u.fx.green && card.color === 'green' ? 1 : 0) + (u.fx && u.fx.knight && card.cls === 'knight' ? 1 : 0);
+// Power bonus from magic rings and from Eghae (green) or Feben (knight), as [amount, source].
+const colorParts = (u, card) => [
+  ...((u.hero && u.hero.items) || []).filter(x => x.colorBoost === card.color).map(x => [1, x.name]),
+  ...(u.fx && u.fx.green && card.color === 'green' ? [[1, 'Eghae Greenheart']] : []),
+  ...(u.fx && u.fx.knight && card.cls === 'knight' ? [[1, 'Feben Platinumbeard']] : [])];
+const colorBonus = (u, card) => colorParts(u, card).length;
 const itemStat = (hero, stat) => (hero.items || []).reduce((n, x) => n + ((x.stats && x.stats[stat]) || 0), 0);
 // sign: 1 = put on, -1 = take off
 function applyItem(hero, it, sign) {
@@ -690,7 +736,7 @@ function marketView(market) {
     const item = laneItem(market[lane], slot);
     if (!item) return null;
     const cost = priceOf(market, lane, slot);
-    return { lane, slot, item, cost, costSVG: costSVG(cost), discount: slot === 3 };
+    return { lane, slot, item, cost, costSVG: costSVG(cost, slot === 3), discount: slot === 3 };
   }).filter(Boolean));
 }
 // first = index of the first player. The second player advances first, then the first, then turns start with the first.
@@ -710,7 +756,7 @@ function buyAdvance(ph, player, lane) {
   ph.turn = ph.first; // after the second player, the first advances and then buys first
 }
 // action: {type:'buy', lane, slot, pay, replace} | {type:'upgradeStructure'|'upgradeBallista', index, pay}
-//         {type:'upgradeMountain', index} | {type:'ammo', index} | {type:'skip'}
+//         {type:'upgradeMountain', index} | {type:'ammo', index} | {type:'buyBallista', replace} | {type:'skip'}
 // Put a gained market card where it belongs.
 function acquire(p, item, replace) {
   if (item.kind === 'ballista') {
@@ -744,6 +790,10 @@ function buyAction(ph, player, a) {
     if (!b) throw new Error('No such ballista');
     payCost(p, ACTION_COSTS.ammo);
     b.ammo += 2;
+  } else if (a.type === 'buyBallista') {
+    if (p.ballistas.length >= 3 && !p.ballistas[a.replace]) throw new Error('Choose a ballista to replace');
+    payCost(p, ACTION_COSTS.ballista);
+    acquire(p, STRUCTURES.find(x => x.id === 'ballista'), a.replace);
   } else if (a.type !== 'skip') throw new Error('Unknown action');
   ph.skips = a.type === 'skip' ? ph.skips + 1 : 0;
   if (ph.skips >= 2) ph.done = true; else ph.turn = 1 - ph.turn;
@@ -1252,13 +1302,10 @@ class RaidSession {
   resolve() {
     const sides = this.riders.map(r => {
       const { unit, card } = r, score = raidValue({ unit, card });
-      const parts = [`${card.name} ${card.mana ? 0 : card.power}`, `hero raid ${unit.hero.raid}`];
-      const extra = (n, label) => { if (n) parts.push(`${label} ${n > 0 ? '+' : ''}${n}`); };
-      extra(card.mana ? 0 : colorBonus(unit, card), 'color bonus');
-      extra(card.bonus && card.bonus.kind === 'raid' ? 1 : 0, 'played as raid');
-      extra(unit.raidBonus || 0, 'talent');
-      extra(unit.stamina <= 0 ? -1 : 0, 'no stamina');
-      this.say(`${this.name(r.player)}: ${parts.join(', ')} = ${score}.`);
+      const parts = [...(card.mana ? [] : colorParts(unit, card)), [unit.hero.raid, 'hero raid'],
+        [card.bonus && card.bonus.kind === 'raid' ? 1 : 0, card.name], [unit.raidBonus || 0, 'Robin The Bannerless'],
+        [unit.stamina <= 0 ? -1 : 0, 'stamina']].filter(([n]) => n);
+      this.say(`${this.name(r.player)}: ${powerText(card.name, score, parts)}.`);
       if (card.id) this.game.players[r.player].discard.push(card);
       return { r, score, card: card.id ? card : null, deck: this.game.players[r.player].deck };
     });
@@ -1322,6 +1369,8 @@ function fromHand(p, id) {
   need(i >= 0, `Card ${id} is not in hand`);
   return p.hand.splice(i, 1)[0];
 }
+// Next-card bonuses for one player, each a list of [amount, source].
+const noBonus = () => ({ attack: [], meleeAttack: [], defence: [], melee: [] });
 // Fauxas: pass copies = { player0: talentName, player1: talentName } so it applies before the command clash.
 function createCombat(game, entrants, copies = {}, rng = Math.random) {
   entrants.forEach((list, i) => list.forEach(u => {
@@ -1337,7 +1386,7 @@ function beginTurn(c, unit, from = 'deck') {
   const [a, b] = c.game.players;
   startTurn(a, b);
   c.unit = unit; c.attack = null;
-  c.turn = { names: [], bonus: [{ attack: 0, meleeAttack: 0, defence: 0, melee: 0 }, { attack: 0, meleeAttack: 0, defence: 0, melee: 0 }], talent: {}, drew: [] };
+  c.turn = { names: [], bonus: [noBonus(), noBonus()], talent: {}, drew: [] };
   unit.rideBonus = 0; unit.extraFire = 0;
   c.entrants.flat().forEach(u => { u.fx = {}; });
   c.entrants.flat().forEach(u => { if (u.windWall && u.windWall.by === c.active) u.windWall = null; });
@@ -1376,9 +1425,9 @@ function playEffect(c, player, id, opts = {}) {
   redDraw(c, player, card, opts.from);
   if (n === 'Prepare' || n === 'Enigmatic Incantation') drawCards(c, p, 2, opts.from);
   if (n === 'Incantation' || n === 'Enigmatic Incantation') drawCards(c, p, 1, 'mana');
-  if (n === 'Maneuver') b.melee += 1;
-  if (n === 'Epic Dodge') b.defence += 2;
-  if (n === 'Overwhelming Power') b.meleeAttack += 2;
+  if (n === 'Maneuver') b.melee.push([1, n]);
+  if (n === 'Epic Dodge') b.defence.push([2, n]);
+  if (n === 'Overwhelming Power') b.meleeAttack.push([2, n]);
 }
 // o: { type: 'melee'|'magic'|'breath', target: { unit, who: 'dragon'|'hero' }, mana: [ids], dragonCard: id,
 //      spell: { classCard: id, rank, damage, element, spread }, show: id (Ginsilvin: card the defender shows) }
@@ -1429,20 +1478,29 @@ function clash(c, attId, defId, opts = {}) {
   need(at && at.clashes.length < maxSuccess(c) && at.successes < maxSuccess(c), 'No more attack cards');
   const target = at.target.unit;
   const side = (player, unit, card, attacking) => {
-    const b = c.turn.bonus[player];
-    let boost = (unit.stamina <= 0 ? -1 : 0) + (unit.altitude === 0 ? -1 : 0) + colorBonus(unit, card);
+    const b = c.turn.bonus[player], out = { player: { hero: unit.hero || {} }, card, role: card.cls, boost: 0, parts: [] };
+    const add = (n, label, tag) => addBoost(out, n, label, tag);
+    const use = key => { b[key].forEach(([n, label]) => add(n, label)); b[key] = []; };
+    if (unit.stamina <= 0) add(-1, 'stamina');
+    if (unit.altitude === 0) add(-1, 'altitude');
+    colorParts(unit, card).forEach(([n, label]) => add(n, label, 'color'));
     if (attacking) {
-      boost += b.attack; b.attack = 0;
-      if (at.type === 'melee') { boost += b.meleeAttack + b.melee; b.meleeAttack = 0; b.melee = 0; }
-      if (at.type === 'breath' && card.cls === 'dragon' && has(unit, 'Glacidus')) boost += 1;
+      use('attack');
+      if (at.type === 'melee') { use('meleeAttack'); use('melee'); }
+      if (at.type === 'breath' && card.cls === 'dragon' && has(unit, 'Glacidus')) add(1, 'Glacidus');
       const f = unit.fx || {};
-      if (at.type === 'magic' && f.magicNext) { boost += f.magicNext; f.magicNext = 0; } // Filime
-      if (at.type === 'melee' && f.spirin) { boost += p.played.filter(x => x !== card && x.color === 'blue').length; f.spirin = false; }
+      if (at.type === 'magic' && f.magicNext) { add(f.magicNext, 'Filime Craftsong'); f.magicNext = 0; }
+      if (at.type === 'melee' && f.spirin) {
+        const blue = p.played.filter(x => x !== card && x.color === 'blue').length;
+        if (blue) add(blue, 'Spirin Wheelghast');
+        f.spirin = false;
+      }
     } else {
-      boost += b.defence + (at.target.who === 'hero' ? 1 : 0); b.defence = 0;
-      if (at.type === 'melee') { boost += b.melee; b.melee = 0; }
+      use('defence');
+      if (at.target.who === 'hero') add(1, 'hero');
+      if (at.type === 'melee') use('melee');
     }
-    return { player: { hero: unit.hero || {} }, card, role: card.cls, boost };
+    return out;
   };
   const aCard = fromHand(p, attId), dCard = defId ? fromHand(def, defId) : null;
   c.table = c.table || [[], []];
@@ -1463,7 +1521,7 @@ function endAttack(c, opts = {}) {
   const lastDragon = (key, player, unit, name, type) => {
     if (player.hand.length || at.type !== type || !has(unit, name)) return;
     const x = [...at.clashes].reverse().find(k => k[key] && k[key].card.cls === 'dragon');
-    if (x) x[key].boost += 1;
+    if (x) addBoost(x[key], 1, name, '', true);
   };
   lastDragon('att', p, u, 'Ardeana', 'melee'); lastDragon('att', p, u, 'Tsukinaw', 'magic');
   lastDragon('def', def, target, 'Gelumion', 'magic'); lastDragon('def', def, target, 'Dllaxim', 'melee');
@@ -1475,16 +1533,18 @@ function endAttack(c, opts = {}) {
     if (!card) return;
     const player = win ? c.active : foe;
     if (card.name === 'Insight') drawCards(c, c.game.players[player], 1, opts.from && opts.from[player]);
-    if (card.name === 'Evade') c.turn.bonus[player].defence += 1;
+    if (card.name === 'Evade') c.turn.bonus[player].defence.push([1, card.name]);
     if (!win) return;
     if (card.name === 'Empower Melee') plus.melee += 1;
     if (card.name === 'Enhance Magic') plus.magic += 1;
     if (card.name === 'Expand Breath') plus.breath += 1;
   });
   c.attack = null;
+  // log again every clash that gained a bonus after its cards were revealed
+  const lines = res.clashes.map((k, i) => (k.att.late || (k.def && k.def.late) ? `Card ${i + 1} after bonuses: ${clashLine(k.att, k.def, at.type)}` : null)).filter(Boolean);
   const n = res.successes;
   if (!n) clearTable(c);
-  if (!n) return { clashes: res.clashes, revealed: [], spreadLimit: 0, spreadOptions: [] };
+  if (!n) return { clashes: res.clashes, revealed: [], spreadLimit: 0, spreadOptions: [], lines };
   const element = at.spell ? at.spell.element : at.type === 'melee' ? 'melee' : at.type === 'magic' ? 'arcane' : ELEMENT[u.type];
   let flat = plus[at.type] + (at.type !== 'magic' ? u.damageBonus || 0 : 0) + (at.type === 'breath' ? at.manaTotal : 0) + (at.spell ? n * at.spell.damage : 0);
   if (at.type === 'breath') flat += (u.fx && u.fx.breath) || 0; // Hadir: once per attack
@@ -1509,7 +1569,7 @@ function endAttack(c, opts = {}) {
     return list.filter(t => (t.who === 'hero' ? t.unit.hero : t.unit).health > 0);
   });
   c.pending = { at, instances, spreadLimit, spreadOptions };
-  return { clashes: res.clashes, revealed, spreadLimit, spreadOptions };
+  return { clashes: res.clashes, revealed, spreadLimit, spreadOptions, lines };
 }
 // After the damage cards are seen: choose spread targets, then defend and apply.
 // opts: { spread: [entries from spreadOptions], resist, bond, discard: [ids], amulet: { card: manaId, element } }
@@ -1640,7 +1700,7 @@ function useDragonAbility(c, player, unit, slug, o = {}) {
       pay(); unit.altitude = a;
     } else {
       need(c.attack && c.attack.type === 'melee' && c.attack.target.unit === unit, 'Only when defending a melee attack');
-      pay(); c.turn.bonus[player].melee += 1;
+      pay(); c.turn.bonus[player].melee.push([1, 'Mistform']);
     }
     return;
   }
@@ -1703,11 +1763,14 @@ function useTalent(c, player, unit, o = {}) {
     const next = fromHand(p, o.card), pile = c.table[player];
     pile.splice(pile.indexOf(side.card), 1, next);
     p.hand.push(side.card); p.played[p.played.indexOf(side.card)] = next;
-    side.boost = (side.boost || 0) + colorBonus(unit, next) - colorBonus(unit, side.card);
+    const old = side.parts || [], color = colorParts(unit, next).map(([n, label]) => [n, label, 'color']);
+    side.boost = (side.boost || 0) - old.filter(x => x[2] === 'color').length + color.length;
+    side.parts = [...old.filter(x => x[2] !== 'color'), ...color];
+    side.late = true;
     side.card = next; side.role = next.cls; unit.stamina -= 1;
     c.attack.successes = c.attack.clashes.filter(x => resolveClash(x.att, x.def, c.attack.type).winner === 'attacker').length;
   } else if (has(unit, 'Quinnwar')) { need(!p.hand.length && unit.stamina > 0, 'Only after your last card'); unit.stamina -= 1; drawCards(c, p, 1, o.from); if (player === c.active) c.turn.acted = true; return; }
-  else if (has(unit, 'Wyllemion')) { p.deck.unshift(fromHand(p, o.card)); c.turn.bonus[player].defence += 1; }
+  else if (has(unit, 'Wyllemion')) { p.deck.unshift(fromHand(p, o.card)); c.turn.bonus[player].defence.push([1, 'Wyllemion']); }
   else if (has(unit, "Glynn'gim")) {
     const top = peek(p, 2, c.rng), order = o.order || { top: [0, 1], bottom: [] };
     const rest = p.deck.slice(top.length);
@@ -1728,14 +1791,28 @@ function rideClash(c, flee, pursue) {
     const card = s.extra && peek(p, 2, c.rng, []).length > 1 ? p.deck.splice(1, 1)[0] : draw(p, 'deck', c.rng, []);
     return card ? { unit: s.unit, card, player: i } : null;
   });
-  const score = ({ unit, card }) => {
+  const parts = ({ unit, card }) => {
     const size = { medium: 4, large: 3, huge: 2, gigantic: 1 }[unit.size] || 4;
-    return (card.mana ? 0 : card.power + colorBonus(unit, card)) + (unit.hero ? unit.hero.ride : size) + (unit.rideBonus || 0) + (unit.talentRide || 0)
-      - (unit.windWall ? unit.windWall.level : 0) + (card.bonus && card.bonus.kind === 'ride' ? 1 : 0) + (unit.stamina <= 0 ? -1 : 0) + (unit.altitude === 0 ? -1 : 0);
+    return [...(card.mana ? [] : colorParts(unit, card)),
+      [unit.hero ? unit.hero.ride : size, unit.hero ? 'hero ride' : 'dragon size'], [unit.rideBonus || 0, "Kel'zarak"],
+      [unit.talentRide || 0, 'Shyvie Delebele'], [unit.windWall ? -unit.windWall.level : 0, 'Wind Wall'],
+      [card.bonus && card.bonus.kind === 'ride' ? 1 : 0, card.name], [unit.stamina <= 0 ? -1 : 0, 'stamina'],
+      [unit.altitude === 0 ? -1 : 0, 'altitude']].filter(([n]) => n);
   };
+  const score = s => (s.card.mana ? 0 : s.card.power) + parts(s).reduce((sum, [n]) => sum + n, 0);
   const side = s => ({ score: score(s), card: s.card, deck: c.game.players[s.player].deck });
   const r = f && g ? compareSides(side(f), side(g), RIDE_ORDER, 'blue') : f ? 1 : g ? -1 : 0;
-  [f, g].forEach(s => { if (s) c.game.players[s.player].discard.push(s.card); });
+  // text for the log, built before the cards move
+  const tell = (s, i) => (s ? `Player ${i + 1} ${powerText(s.card.name, score(s), parts(s))}` : `Player ${i + 1} skipped`);
+  let verdict = f && g ? 'Full tie: nobody wins.' : 'Nobody wins.';
+  if (r) {
+    const [win, lose] = r > 0 ? [f, g] : [g, f];
+    verdict = `Player ${(r > 0 ? c.active : 1 - c.active) + 1} wins${lose ? ` (${clashReason(side(win), side(lose), RIDE_ORDER, 'blue')})` : ''}.`;
+  }
+  c.rideText = `Fleeing: ${tell(f, c.active)}. Pursuing: ${tell(g, 1 - c.active)}. ${verdict}`;
+  // ride cards are held aside until the chase ends
+  if (c.flee) c.flee.shown = c.flee.shown || [[], []];
+  [f, g].forEach(s => { if (s) (c.flee ? c.flee.shown[s.player] : c.game.players[s.player].discard).push(s.card); });
   if (f && g && r) {
     const [win, lose] = r > 0 ? [f, g] : [g, f];
     lance(c, win.unit, lose.unit, []);
@@ -1747,7 +1824,7 @@ function rideClash(c, flee, pursue) {
 function declareFlee(c) {
   need(c.unit && !c.over && !c.flee && !c.attack && !c.pending && !c.turn.acted, 'You can only flee before acting');
   c.game.players.forEach(p => { p.deck = shuffle(p.deck.concat(p.hand, p.discard), c.rng); p.hand = []; p.discard = []; }); // no stamina cost
-  c.flee = { fleers: c.entrants[c.active].filter(u => u.health > 0), pursuers: null, state: {} };
+  c.flee = { fleers: c.entrants[c.active].filter(u => u.health > 0), pursuers: null, state: {}, shown: [[], []] };
   c.turn.acted = c.turn.dragon = c.turn.hero = true;
 }
 function choosePursuers(c, units) {
@@ -1762,14 +1839,17 @@ function fleeClash(c, flee, pursue) {
   need(f && f.pursuers, 'Choose pursuers first');
   need((!flee || (f.fleers.includes(flee.unit) && flee.unit.health > 0)) && (!pursue || (f.pursuers.includes(pursue.unit) && pursue.unit.health > 0)), 'Unit is not in this chase');
   const winner = rideClash(c, flee, pursue);
-  if (!f.fleers.some(u => u.health > 0)) { c.flee = null; finishCombat(c); return 'over'; }
+  if (!f.fleers.some(u => u.health > 0)) { returnShown(c); c.flee = null; finishCombat(c); return 'over'; }
   if (!f.pursuers.some(u => u.health > 0)) return settleFlee(c, 'escaped');
   const result = !flee && !pursue ? 'combat' : fleeStep(f.state, winner);
   return result ? settleFlee(c, result) : null;
 }
+// Ride cards go back on top of their decks, the first one shown on top.
+function returnShown(c) { (c.flee.shown || []).forEach((cards, i) => c.game.players[i].deck.unshift(...cards.splice(0))); }
 function settleFlee(c, result) {
   const alive = list => list.filter(u => u.health > 0);
   const fleers = alive(c.flee.fleers), pursuers = alive(c.flee.pursuers);
+  returnShown(c);
   c.flee = null;
   if (result === 'escaped') {
     [...fleers, ...pursuers].forEach(u => { u.location = 'home'; });
@@ -1816,7 +1896,7 @@ function raidContext(game, player, unit, rng = Math.random) {
   startTurn(game.players[player]);
   unit.fx = {}; unit.raidBonus = 0;
   const entrants = [[], []]; entrants[player] = [unit];
-  const bonus = [0, 1].map(() => ({ attack: 0, meleeAttack: 0, defence: 0, melee: 0 }));
+  const bonus = [noBonus(), noBonus()];
   return { game, entrants, rng, active: player, unit, attack: null, turn: { names: [], bonus }, killed: [0, 0] };
 }
 // Once per turn: burn a card of the hero's class.
@@ -1933,13 +2013,13 @@ function castAbility(c, slug, o) {
     need(o.target.unit.altitude === c.unit.altitude - 1, 'Dive must end at the target altitude');
     cost();
     c.unit.altitude -= 1;
-    c.turn.bonus[c.active].meleeAttack += level - 1;
+    if (level > 1) c.turn.bonus[c.active].meleeAttack.push([level - 1, info.name]);
     return declareAttack(c, { type: 'melee', target: o.target, defenderDraw: o.defenderDraw });
   } else if (info.type === 'charge') {
     const at = c.attack, picks = [...new Set(o.clashes)];
     need(at && at.type === 'melee' && picks.length <= level && picks.every(i => at.clashes[i]), 'Nothing to charge');
     cost();
-    picks.forEach(i => { at.clashes[i].att.boost = (at.clashes[i].att.boost || 0) + 1; });
+    picks.forEach(i => addBoost(at.clashes[i].att, 1, info.name, '', true));
     at.successes = at.clashes.filter(x => resolveClash(x.att, x.def, at.type).winner === 'attacker').length;
   } else need(false, 'That ability is not cast');
   return null;
@@ -1955,7 +2035,7 @@ function foresight(c, ids, from = 'deck') {
   drawCards(c, p, cards.length, from);
 }
 
-const api = { eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
+const api = { eggCards, clashLine, SIZE_ICONS, DOMINANCE_ICON, eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
 if (typeof module !== 'undefined') module.exports = api;
 
 // ---- Self-test: node engine.js ----

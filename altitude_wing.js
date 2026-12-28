@@ -1,8 +1,9 @@
 // Shows the one wing that matches the dragon's current altitude (0-3).
 // Put this inside the card's wrapper, and call it again on every combat re-render.
+// inCombat is false outside a fight, including explore and empire raids.
 function altitudeWing(wrapper, dragon, inCombat) {
   let img = wrapper.querySelector('.alt-wing');
-  if (!inCombat) { if (img) img.remove(); return; }
+  if (!inCombat || !Number.isInteger(dragon.altitude)) { if (img) img.remove(); return; }
   if (!img) {
     img = document.createElement('img');
     img.className = 'alt-wing';
