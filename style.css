@@ -82,11 +82,19 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .owner{gap:4px}
 .deck{flex-direction:column;gap:4px}
 .stack .card{height:calc(var(--h)*.6)}
+.stack .card{aspect-ratio:auto;width:auto;border:0;background:none}
+.stack .card img{width:auto}
 .stack .card+.card{margin-left:calc(var(--h)*-.25)}
 .round{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px}
 .dom{height:3.2em;width:auto}
 .sized{display:flex;align-items:center;gap:4px}
 .sized>*{flex:none}
-.size-icon{width:calc(var(--h)*.2);height:calc(var(--h)*.2);object-fit:contain}
+.size-icon{width:calc(var(--h)*.24);height:calc(var(--h)*.24);object-fit:contain}
 .cost svg{height:26px;width:auto;vertical-align:middle}
 .card.locked{opacity:.45;cursor:default}
+#board[data-phase=buy] .lane .tile svg{height:27px}
+#board[data-phase=buy] .cost svg{height:29px}
+.units{flex:1;display:grid;gap:8px}
+.hand{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+.hand strong{width:100%;font-size:13px}
+.hand .card{height:calc(var(--h)*.6)}

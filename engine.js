@@ -87,7 +87,7 @@ const CARDS = ROWS.map(([fx, cls, melee, magic, breath, max]) => ({
 }));
 
 // ---- Dragon cards (the mount cards): type, talent kind and talent text ----
-// Talent effects are stored as text only; they are not resolved by the engine yet.
+// Talents are resolved by name in the combat functions (see has()).
 const DRAGON_REGION = { flame: 'volcanic', divine: 'volcanic', frost: 'dome', storm: 'dome', phantom: 'ultra', arcane: 'ultra' };
 const EGG_REGION = { red: 'volcanic', blue: 'dome', green: 'ultra' }; // eggs are burned to gain mana cards
 // [name, type, talent kind, talent text]
@@ -569,7 +569,7 @@ function costOf(item) {
 function costSVG(cost, discount = false) {
   const parts = [['gold', cost.gold], ['ore', cost.ore], ...Object.entries(cost.essence)].filter(([k, n]) => n || (discount && k === 'gold'));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${64 * parts.length || 64} 64">` + parts.map(([k, n], i) =>
-    `<g transform="translate(${64 * i})">${ICONS[k].replace('<svg ', '<svg width="64" height="64" ')}<text x="48" y="60" font-size="42" font-weight="bold" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">${n}</text>${discount && k === 'gold' ? '<text x="19" y="25" font-size="32" font-weight="bold" fill="#3ddc5a" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">-1</text>' : ''}</g>`).join('') + '</svg>';
+    `<g transform="translate(${64 * i})">${ICONS[k].replace('<svg ', '<svg width="64" height="64" ')}<text x="48" y="60" font-size="42" font-weight="bold" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">${n}</text>${discount && k === 'gold' ? '<text x="24" y="36" font-size="48" font-weight="bold" fill="#3ddc5a" stroke="#000" stroke-width="5" paint-order="stroke" text-anchor="middle">-1</text>' : ''}</g>`).join('') + '</svg>';
 }
 
 // Mana a card gives in one color: its power, or 1 for each color of a dual card.
@@ -866,19 +866,19 @@ function collectResources(p) {
 }
 // 2 mana of one color (3 essence = 1) becomes a 2-mana card in the kingdom hand.
 // Any mix adding up to 2: mana cards, essence in 3s, named dragon cards and/or other eggs.
-function burnForMana(p, color, { mana = [], essence = 0, eggs = 0, dragons = [] } = {}) {
+function burnForMana(p, color, { mana = [], essence = 0, eggs = 0, dragons = [], size = 2 } = {}) {
   const left = p.clutch[color].slice(), at = dragons.map(n => { const i = n ? left.indexOf(n) : -1; if (i < 0) throw new Error(`No dragon card ${n}`); left[i] = undefined; return i; });
   if (!Number.isInteger(eggs) || eggs < 0 || eggs + dragons.length > p.eggs[color]) throw new Error('Not enough eggs');
   const cards = takeMana(p, mana);
   if (cards.some(c => !c.colors.includes(color))) throw new Error('Wrong mana color');
   if (essence % 3 || essence > p.essence[color]) throw new Error('Essence is spent in available sets of 3');
   const total = cards.reduce((n, c) => n + manaIn(c, color), 0) + essence / 3 + eggs + dragons.length;
-  if (total !== 2) throw new Error('Exactly 2 mana is required');
+  if (![1, 2].includes(size) || total !== size) throw new Error(`Exactly ${size} mana is required`);
   p.essence[color] -= essence;
   at.sort((a, b) => b - a).forEach(i => { p.spentEggs.push([color, p.clutch[color].splice(i, 1)[0]]); p.eggs[color] -= 1; });
   spendEggs(p, color, eggs); removeCards(p, cards);
   p.burned = (p.burned || 0) + 1;
-  p.kingdomHand.push(manaCard(color, 2, `b${p.burned}`));
+  p.kingdomHand.push(manaCard(color, size, `b${p.burned}`));
 }
 // Once per kingdom phase each player may advance their empire's lane.
 const EMPIRE_LANE = { arcane: 'magic', enervation: 'buymana', lightning: 'ability', radiance: 'structure', fire: 'hero', ice: 'hero' };
@@ -926,6 +926,7 @@ function revealLocations(rng = Math.random) {
     explore: pick(LOCATIONS.explore, rng), seek: pick(LOCATIONS.seek, rng) };
 }
 function fly(orders) {
+  if (orders.some(o => !o.dragon.hero && o.to !== 'rest')) throw new Error('A riderless dragon cannot fly to locations');
   if (orders.some(o => !(o.to in FLY_COST) || o.dragon.stamina < FLY_COST[o.to] || (o.to !== 'rest' && o.dragon.stamina <= 0))) throw new Error('Not enough stamina');
   orders.forEach(o => {
     o.dragon.location = o.to;
@@ -1193,6 +1194,8 @@ function learnAbility(p, i, hero) {
   if (a.heroCls && a.heroCls !== hero.cls && !(hero.type === 'arcane' && a.heroCls === 'mage')) throw new Error('Wrong hero class');
   hero.abilities = hero.abilities || [];
   if (hero.abilities.some(x => x.id === a.id)) throw new Error('Already learned');
+  if (!(hero.experience >= 1)) throw new Error('Learning needs 1 experience');
+  hero.experience -= 1;
   p.kingdomHand.splice(i, 1);
   hero.abilities.push({ id: a.id, level: a.passive ? 0 : 1 });
   if (a.id === 'dragonability_diamondscales') hero.resist.melee = (hero.resist.melee || 0) + 1;
@@ -1374,7 +1377,7 @@ const noBonus = () => ({ attack: [], meleeAttack: [], defence: [], melee: [] });
 // Fauxas: pass copies = { player0: talentName, player1: talentName } so it applies before the command clash.
 function createCombat(game, entrants, copies = {}, rng = Math.random) {
   entrants.forEach((list, i) => list.forEach(u => {
-    u.copied = null; u.breath = []; u.charged = false; u.bonded = false;
+    u.copied = null; u.breath = []; u.extraCharge = 0; u.rideBonus = 0; u.charged = false; u.bonded = false;
     if (u.name === 'Fauxas' && copies[i]) u.copied = copies[i];
   }));
   const first = startCombat(game, entrants, rng);
@@ -1430,7 +1433,7 @@ function playEffect(c, player, id, opts = {}) {
   if (n === 'Overwhelming Power') b.meleeAttack.push([2, n]);
 }
 // o: { type: 'melee'|'magic'|'breath', target: { unit, who: 'dragon'|'hero' }, mana: [ids], dragonCard: id,
-//      spell: { classCard: id, rank, damage, element, spread }, show: id (Ginsilvin: card the defender shows) }
+//      spell: { classCard: id, rank, damage, element, spread } }
 function declareAttack(c, o) {
   const p = c.game.players[c.active], foe = 1 - c.active, def = c.game.players[foe], u = c.unit;
   need(u && !c.attack && !c.pending && o.target && !Array.isArray(o.target) && unitPlayer(c, o.target.unit) === foe, 'Choose one primary target');
@@ -1464,7 +1467,7 @@ function declareAttack(c, o) {
   }
   c.turn[slot] = true; c.turn.acted = true;
   c.attack = { ...o, manaTotal, clashes: [], successes: 0 };
-  if (has(u, 'Ginsilvin') && o.type === 'melee' && !c.turn.shown) { c.turn.shown = true; return def.hand.find(x => x.id === o.show) || def.hand[0] || null; }
+  if (has(u, 'Ginsilvin') && o.type === 'melee' && !c.turn.shown) { c.turn.shown = true; c.turn.mustShow = true; } // the defender picks the card: showCard()
   return null;
 }
 // Attack and defence cards stay on the table until damage is resolved.
@@ -1744,7 +1747,7 @@ function useCauldron(c, player, unit, id, from = 'deck') {
 // Non-passive (and spend-to-use) talents. o: { card: id, clash: index, toBottom: [indexes], order: {top:[], bottom:[]} }
 function useTalent(c, player, unit, o = {}) {
   const p = c.game.players[player], mine = () => need(player === c.active && unit === c.unit, 'Only on your turn');
-  need(unitPlayer(c, unit) === player && !c.turn.talent[unit.name], 'Talent already used');
+  need(c.turn.talent && unitPlayer(c, unit) === player && !c.turn.talent[unit.name], 'Talent not available now');
   if (has(unit, 'Zabimarus')) { mine(); p.discard.push(fromHand(p, o.card)); unit.extraFire = 1; }
   else if (has(unit, 'Helshingel')) {
     mine(); const i = p.discard.findIndex(x => x.id === o.card);
@@ -1753,14 +1756,14 @@ function useTalent(c, player, unit, o = {}) {
   } else if (has(unit, "Kel'zarak")) { mine(); p.deck.push(fromHand(p, o.card)); unit.rideBonus = (unit.rideBonus || 0) + 1; }
   else if (has(unit, 'Kazefal')) {
     mine(); const m = fromHand(p, o.card); need(m.mana, 'Spend a mana card'); p.discard.push(m);
-    const i = p.deck.findIndex(x => m.colors.includes(x.color));
-    if (i >= 0) p.hand.push(...p.deck.splice(i, 1));
-    p.deck = shuffle(p.deck, c.rng);
+    c.turn.search = { seat: player, colors: m.colors }; // the player then picks with searchTake()
+    if (!searchCards(c).length) { c.turn.search = null; p.deck = shuffle(p.deck, c.rng); }
   } else if (['Maleoron', 'Gelaynn'].some(n => has(unit, n))) {
     const key = has(unit, 'Maleoron') ? 'att' : 'def';
     const k = c.attack && c.attack.clashes[o.clash], side = k && k[key];
     need(side && unit.stamina > 0 && (key === 'att' ? unit === c.unit && c.attack.type === 'melee' : unit === c.attack.target.unit), 'Nothing to swap');
     const next = fromHand(p, o.card), pile = c.table[player];
+    need(!next.mana, 'Swap in a battle card');
     pile.splice(pile.indexOf(side.card), 1, next);
     p.hand.push(side.card); p.played[p.played.indexOf(side.card)] = next;
     const old = side.parts || [], color = colorParts(unit, next).map(([n, label]) => [n, label, 'color']);
@@ -1769,15 +1772,55 @@ function useTalent(c, player, unit, o = {}) {
     side.late = true;
     side.card = next; side.role = next.cls; unit.stamina -= 1;
     c.attack.successes = c.attack.clashes.filter(x => resolveClash(x.att, x.def, c.attack.type).winner === 'attacker').length;
+    (c.log || []).push(k.faceDown ? `Player ${player + 1} swaps a card in clash ${o.clash + 1}.` : `Card ${o.clash + 1} after a swap: ${clashLine(k.att, k.def, c.attack.type)}`);
   } else if (has(unit, 'Quinnwar')) { need(!p.hand.length && unit.stamina > 0, 'Only after your last card'); unit.stamina -= 1; drawCards(c, p, 1, o.from); if (player === c.active) c.turn.acted = true; return; }
   else if (has(unit, 'Wyllemion')) { p.deck.unshift(fromHand(p, o.card)); c.turn.bonus[player].defence.push([1, 'Wyllemion']); }
   else if (has(unit, "Glynn'gim")) {
-    const top = peek(p, 2, c.rng), order = o.order || { top: [0, 1], bottom: [] };
-    const rest = p.deck.slice(top.length);
-    p.deck = order.top.map(i => top[i]).filter(Boolean).concat(rest, order.bottom.map(i => top[i]).filter(Boolean));
+    const top = peek(p, 2, c.rng);
+    need(top.length, 'No cards to look at');
+    c.turn.look = { seat: player, ids: top.map(x => x.id) }; // the player then places them with arrangeTop()
   } else throw new Error('No usable talent');
   c.turn.talent[unit.name] = true;
-  if (player === c.active) c.turn.acted = true;
+  // Kel'zarak only helps a ride clash, so it must not block fleeing
+  if (player === c.active && !has(unit, "Kel'zarak")) c.turn.acted = true;
+}
+// Kazefal: the cards that can be taken, and taking one.
+const searchCards = c => (c.turn.search ? c.game.players[c.turn.search.seat].deck.filter(x => c.turn.search.colors.includes(x.color)) : []);
+function searchTake(c, player, id) {
+  need(c.turn.search && c.turn.search.seat === player, 'No search to finish');
+  const p = c.game.players[player], found = searchCards(c).find(x => x.id === id);
+  need(found || !searchCards(c).length, 'Choose a card of that color');
+  if (found) {
+    p.hand.push(...p.deck.splice(p.deck.indexOf(found), 1));
+    (c.log || []).push(`Player ${player + 1} shows ${found.name} from the deck search.`);
+  }
+  p.deck = shuffle(p.deck, c.rng);
+  c.turn.search = null;
+}
+// Glynn'gim: the looked-at cards (empty once the top of the deck has changed), and placing them.
+function lookCards(c) {
+  const l = c.turn.look;
+  if (!l) return [];
+  const top = c.game.players[l.seat].deck.slice(0, l.ids.length);
+  return top.length === l.ids.length && top.every((x, i) => x.id === l.ids[i]) ? top : [];
+}
+function arrangeTop(c, player, order) {
+  need(c.turn.look && c.turn.look.seat === player, 'Nothing to place');
+  const p = c.game.players[player], top = lookCards(c), all = [...order.top, ...order.bottom];
+  need(top.length && all.length === top.length && new Set(all).size === all.length && all.every(i => top[i]), 'Bad card order');
+  p.deck = order.top.map(i => top[i]).concat(p.deck.slice(top.length), order.bottom.map(i => top[i]));
+  c.turn.look = null;
+}
+// Ginsilvin: the attack waits until the defender has shown a card (skipped if they can have none).
+const showPending = c => !!(c.turn.mustShow && c.attack && (c.game.players[1 - c.active].hand.length || (c.turn.reflex && c.turn.reflex.left)));
+function showCard(c, player, id) {
+  need(showPending(c) && player !== c.active, 'No card to show');
+  need(!(c.turn.reflex && c.turn.reflex.left), 'Finish drawing first');
+  const card = c.game.players[player].hand.find(x => x.id === id);
+  need(card, 'Choose a card from your hand');
+  c.turn.mustShow = false;
+  (c.log || []).push(`Player ${player + 1} shows ${card.name}.`);
+  return card;
 }
 // Ride clash while fleeing. side: { unit } reveals the top combat card, null skips.
 // Joust Champion may pass { unit, extra: true } to ride with the second card of the deck. Returns 'flee' | 'pursue' | null.
@@ -1860,18 +1903,19 @@ function settleFlee(c, result) {
   const sides = [[], []];
   sides[c.active] = fleers; sides[1 - c.active] = pursuers;
   const health = sides.flat().map(u => u.startHealth);
+  sides.flat().forEach(u => { u.rideBonus = 0; });
   const first = startCombat(c.game, sides, c.rng);
   sides.flat().forEach((u, i) => { u.startHealth = health[i]; });
   c.log.push(c.game.commandClash.text);
   Object.assign(c, { entrants: sides, active: first, unit: null, attack: null, turn: {} });
   return result;
 }
-function endTurn(c) { need(!c.flee && !c.attack && !c.pending, 'Finish the attack or flee first'); c.active = 1 - c.active; c.unit = null; }
+function endTurn(c) { need(!c.flee && !c.attack && !c.pending, 'Finish the attack or flee first'); need(!c.turn.search, 'Finish your deck search first'); if (c.unit) c.unit.rideBonus = 0; c.active = 1 - c.active; c.unit = null; }
 function finishCombat(c) {
   need(!c.done, 'Combat already finished');
   c.done = true;
   clearTable(c);
-  (c.participants || c.entrants).flat().forEach(u => { u.fx = {}; u.raidBonus = 0; u.bonded = false; });
+  (c.participants || c.entrants).flat().forEach(u => { u.fx = {}; u.raidBonus = 0; u.bonded = false; u.copied = null; });
   c.over = true;
   return endCombat(c.game, c.participants || c.entrants, c.killed, c.rng);
 }
@@ -2035,7 +2079,7 @@ function foresight(c, ids, from = 'deck') {
   drawCards(c, p, cards.length, from);
 }
 
-const api = { eggCards, clashLine, SIZE_ICONS, DOMINANCE_ICON, eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
+const api = { searchCards, searchTake, lookCards, arrangeTop, showPending, showCard, eggCards, clashLine, SIZE_ICONS, DOMINANCE_ICON, eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
 if (typeof module !== 'undefined') module.exports = api;
 
 // ---- Self-test: node engine.js ----

@@ -27,7 +27,7 @@
 
   const lead = text => el('p', { className: 'turn lead', textContent: text }); // moved up to the round line
   const sized = (d, node) => { const w = el('div', { className: 'sized' }); w.append(el('img', { className: 'size-icon', src: SIZE_ICONS[d.size], alt: d.size }), node); return w; };
-  let showDeck = false;
+  let showDeck = false, showPurse = false;
   const myEggs = () => view.players[view.seat].eggCards || [];
   const chosenEggs = () => myEggs().filter(e => (picked.egg || []).includes(e.id));
   const plain = (color, list) => list.filter(e => e.color === color && !e.dragon).length;
@@ -80,9 +80,9 @@
     tile(sized(d, card(d.name, d.img)), `${d.health} health, ${d.stamina} stamina${d.location ? `, ${LOC[d.location]}` : ''}`),
     ...(d.hero ? [tile(card(d.hero.name, d.hero.img), `${d.hero.health} health`), ...d.hero.items.map(i => card(i.name, i.img))] : []),
     ...[...(d.abilities || []), ...((d.hero && d.hero.abilities) || [])].map(x => card(art(x).name, art(x).img))]);
-  const holdings = (p, empire) => [...p.mountains.map(m => tile(card(`${m.region} mountain`, m.img), `Level ${m.level}`)), ...(empire ? [card(p.empire.name, p.empire.img)] : []),
+  const holdings = (p, empire, bolts = true) => [...(empire ? [card(p.empire.name, p.empire.img)] : []), ...p.mountains.map(m => tile(card(`${m.region} mountain`, m.img), `Level ${m.level}`)),
     ...p.structures.map(x => tile(card(art(x).name, art(x).img), `Level ${x.level}`)),
-    ...p.ballistas.map(x => tile(card(art(x).name, art(x).img), `Level ${x.level}, ammo ${x.ammo}`))];
+    ...(bolts ? p.ballistas : []).map(x => tile(card(art(x).name, art(x).img), `Level ${x.level}, ammo ${x.ammo}`))];
   // mana cards and eggs ticked here are what the next payment uses
   const payment = () => { const e = chosenEggs(); return { mana: picked.mana || [], eggs: Object.fromEntries(COLORS.map(c => [c, plain(c, e)])), dragons: e.filter(x => x.dragon).map(x => x.dragon) }; };
   function purse(me) {
@@ -102,8 +102,6 @@
       if (c.race) return [act(`Give to ${d.name}`, 'assignHero', { card: i, dragon: k })];
       if (c.kind === 'magic' && d.hero) return d.hero.items.length < 2 ? [act(`Equip ${d.hero.name}`, 'equip', { card: i, dragon: k })]
         : d.hero.items.map((x, r) => act(`Equip ${d.hero.name}, replacing ${x.name}`, 'equip', { card: i, dragon: k, replace: r }));
-      if (c.kind === 'ability') return ['hero', 'dragon'].filter(w => (w === 'dragon') === !!c.dragon && (w === 'dragon' || d.hero))
-        .map(who => act(`Teach ${who === 'hero' ? d.hero.name : d.name}`, 'learn', { card: i, dragon: k, who }));
       return [];
     });
   }
@@ -136,12 +134,13 @@
       const have = me.kingdomHand.concat(me.reserve).filter(x => mana.includes(x.id)).reduce((n, x) => n + manaIn(x, c), 0) + eggs + dragons.length;
       return act(`Burn for 2 ${c} mana`, 'burnMana', { color: c, mana, eggs, dragons, essence: 3 * Math.max(0, 2 - have) });
     });
+    burning.push(...COLORS.map(c => act(`Burn 3 essence for 1 ${c} mana`, 'burnMana', { color: c, size: 1, essence: 3 }, me.essence[c] >= 3)));
     const deck = [bar(action(showDeck ? 'Hide combat deck' : 'Show combat deck', true, () => { showDeck = !showDeck; render(); })),
       ...(showDeck ? section(`Your combat deck (${(me.deck || []).length})`, (me.deck || []).map(x => card(x.name, x.img))) : [])];
     if (v.ready[v.seat]) return [lead('Waiting for your opponent to finish.'), ...deck];
     if (v.needEgg) return [lead('You have no dragon. Choose a mountain to draw an egg from.'),
       bar(...me.mountains.map((m, i) => act(`Draw egg: ${m.region} mountain`, 'chooseEgg', { index: i }))), ...section('Your mountains', me.mountains.map(m => card(`${m.region} mountain`, m.img))), ...deck];
-    return [...purse(me), bar(...cardMoves(me)), bar(act('Advance empire lane', 'advanceLane', {}), ...burning, ...hatching,
+    return [bar(action(showPurse ? 'Hide kingdom hand and mana reserve' : 'Show kingdom hand and mana reserve', true, () => { showPurse = !showPurse; render(); })), ...(showPurse ? [...purse(me), bar(...cardMoves(me))] : []), bar(act('Advance empire lane', 'advanceLane', {}), ...burning, ...hatching,
       ...me.trainer.map((d, i) => act(`Deploy ${d.name}`, 'deploy', { index: i }))), act('Finish kingdom phase', 'done', {}), ...deck];
   }
   function buy(v, me) {
@@ -175,8 +174,8 @@
     }
     if (v.submitted[v.seat]) return [lead('Orders sent. Waiting for your opponent.'), ...top];
     const orders = picked.orders || (picked.orders = []);
-    const choices = me.dragons.map((d, i) => bar(el('strong', { textContent: `${d.name}: ${d.stamina}/${d.maxStamina || 4} stamina available` }), ...Object.entries(FLY_COST).map(([to, cost]) => {
-      const b = action(to === 'rest' ? 'Rest: restores stamina to full' : `${LOC[to]} (${cost})`, to === 'rest' || (d.stamina >= cost && d.stamina > 0), () => { orders[i] = to; render(); });
+    const choices = me.dragons.map((d, i) => bar(el('strong', { textContent: `${d.name}: ${d.stamina}/${d.maxStamina || 4} stamina available` }), ...Object.entries(FLY_COST).filter(([to]) => d.hero || to === 'rest').map(([to, cost]) => {
+      const b = action(to === 'rest' ? (d.hero ? 'Rest: restores stamina to full' : 'No rider: stay home and rest') : `${LOC[to]} (${cost})`, to === 'rest' || (d.stamina >= cost && d.stamina > 0), () => { orders[i] = to; render(); });
       b.setAttribute('aria-pressed', orders[i] === to); return b;
     })));
     return [lead('Send each dragon. Your opponent sees this only after both have sent.'), ...top, ...choices,
@@ -190,14 +189,18 @@
   const stack = list => { if (!list.length) return []; const d = el('div', { className: 'stack' }); d.append(...list.map(x => card(x.name, x.img))); return [d]; };
   const owner = (body, caption, items = [], inCombat = true) => { const g = el('div', { className: 'owner' }); g.append(tile(body === 'dragon' ? winged(caption.d, inCombat) : card(caption.d.name, caption.d.img), caption.text), ...stack((caption.d.abilities || []).map(art)), ...stack(items)); return g; };
   // one side of the combat screen: units, then deck, discard and last revealed; structures outside the deck
-  function zone(v, i, indexes, defends, inCombat = true) {
+  function zone(v, i, indexes, defends, inCombat = true, { top = null, bottom = null, hand = null, bolts = false } = {}) {
     const p = v.players[i], own = i === v.seat;
-    const r = el('div', { className: 'row mid' });
-    r.append(...indexes.map(n => p.dragons[n]).filter(Boolean).flatMap(d => [
-      owner('dragon', { d, text: num(`${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`) }, [], inCombat),
-      ...(d.hero ? [owner('hero', { d: d.hero, text: num(`${d.hero.health} health`) + (defends ? ' <b>+1 defence</b>' : '') }, d.hero.items)] : [])]));
+    const r = el('div', { className: 'units' });
+    const at = n => (n === top ? -1 : n === bottom ? 1 : 0);
+    r.append(...[...indexes].sort((x, y) => at(x) - at(y)).filter(n => p.dragons[n]).map((n, k) => {
+      const d = p.dragons[n], row = el('div', { className: 'row mid' });
+      row.append(...(k === 0 && hand ? [hand] : []), owner('dragon', { d, text: num(`${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`) }, [], inCombat),
+        ...(d.hero ? [owner('hero', { d: d.hero, text: num(`${d.hero.health} health`) + (defends ? ' <b>+1 defence</b>' : '') }, d.hero.items)] : []));
+      return row;
+    }));
     const slot = (label, x) => { const s = el('div', { className: 'slot' }); s.append(el('span', { innerHTML: num(label) }), ...(x ? [card(x.name, x.img)] : [])); return s; };
-    const built = [...p.structures, ...p.ballistas].map(art);
+    const built = [...p.structures, ...(bolts ? p.ballistas : [])].map(art);
     const deck = el('div', { className: 'deck' }), slots = el('div', { className: 'slots' }), z = el('div', { className: 'zone' });
     deck.append(...(own ? [slot(`Deck: ${p.deckCount}`), ...stack(built)] : [...stack(built), slot(`Deck: ${p.deckCount}`)]));
     slots.append(deck, slot(`Discard: ${p.discard.length}`, p.discard[p.discard.length - 1]), slot('Last revealed', v.revealed[i]));
@@ -235,7 +238,7 @@
         else b.push(say('Waiting for the raid to be finished.'));
       }
     }
-    return [lead(`${v.locations.explore.name}. ${title}.`), side(1 - v.seat), battleLog(v, R.log), side(v.seat), bar(...b),
+    return [lead(`${v.locations.explore.name}. ${title}.`), ...section('Raid location', [card(v.locations.explore.name, v.locations.explore.img)]), side(1 - v.seat), battleLog(v, R.log), side(v.seat), bar(...b),
       ...section('Your hand (click to select)', R.hand.map(c => drawn(card(c.name, c.img, () => { picked.cards = sel.includes(c.id) ? [] : [c.id]; render(); }, sel.includes(c.id)), c.id)))];
   }
   function fight(v, me) {
@@ -247,7 +250,7 @@
       const top = mine ? 'def' : 'att', low = mine ? 'att' : 'def';
       const gap = text => el('span', { className: 'gap', textContent: text });
       const column = (x, y) => { const c = el('div', { className: 'pair' }); c.append(x, y); return c; };
-      const face = (k, key) => (k[key] ? card(k[key].name, k[key].img) : gap('no card'));
+      const face = (k, key) => (k[key] ? card(k[key].name, k[key].img) : gap(key === 'att' && k.hidden ? 'face down' : 'no card'));
       const pairs = el('div', { className: 'pairs' }), r = el('div', { className: 'arena' });
       pairs.append(column(el('strong', { textContent: 'Opponent' }), el('strong', { textContent: 'You' })), ...f.table.map(k => column(face(k, top), face(k, low))),
         ...(at && at.committed ? [column(mine ? gap('') : gap('face down'), mine ? gap('face down') : gap(''))] : []));
@@ -293,8 +296,13 @@
       else if (!f.flee.sent) b.push(...f.units[v.seat].flatMap(i => { const two = f.flee.joust[i] || [], n = me.dragons[i].name;
         return two.length > 1 ? two.map((c, k) => act(`Ride with ${n}: ${c.name} (${k ? 'extra card' : 'top card'})`, 'chase', { dragon: i, extra: k === 1 })) : [act(`Ride with ${n}`, 'chase', { dragon: i })]; }),
         act('Skip', 'chase', { dragon: null }));
+    } else if (f.mustShow && !mine) {
+      b.push(say('Ginsilvin: select a card from your hand to show.'), act('Show selected card', 'showCard', { card: one }, !!one));
     } else if (at) {
-      if (mine) b.push(act('Play attack card', 'card', { card: one }, !!one && !at.committed), act('End attack', 'endAttack', {}, !at.committed && !v.reflex), ...(v.reflex ? [say('Your opponent is drawing reflex cards.')] : []));
+      const lead1 = me.dragons[f.unit], veil = mine && lead1 && (lead1.copied || lead1.name) === 'Sphixas' && at.type === 'melee' && !f.table.length;
+      if (mine) b.push(act('Play attack card', 'card', { card: one }, !!one && !at.committed && !f.mustShow),
+        ...(veil ? [act('Play it face down until damage', 'card', { card: one, hidden: true }, !!one && !at.committed && !f.mustShow)] : []),
+        act('End attack', 'endAttack', {}, !at.committed && !v.reflex && !f.mustShow), ...(f.mustShow ? [say('Your opponent must show a card.')] : v.reflex ? [say('Your opponent is drawing reflex cards.')] : []));
       else b.push(act('Play defence card', 'card', { card: one }, !!one && at.committed), act('Skip defence', 'card', { card: null }, at.committed));
     } else if (mine && f.unit === null) {
       b.push(...f.units[v.seat].flatMap(i => act(`Start turn: ${me.dragons[i].name}`, 'draw', { dragon: i })));
@@ -315,14 +323,31 @@
       if (d.hero && d.hero.name === 'Lilieen Galadyn') me.burn.forEach(c => b.push(act(`${d.hero.name}: take back ${c.name}`, 'heroTalent', { dragon: i, card: one, take: c.id }, !!one)));
       else if (d.hero && d.hero.name === 'Faen Eldoar' && d.hero.items.length >= 2) [...d.hero.items.map(x => x.name), 'the new item'].forEach((n, k) => b.push(act(`${d.hero.name}: burn ${n}`, 'heroTalent', { dragon: i, card: one, burnItem: k }, !!one)));
       else if (d.hero) b.push(act(`Hero talent: ${d.hero.name} (burns selected card)`, 'heroTalent', { dragon: i, card: one }, !!one));
-      if (d.name === 'Helshingel') me.discard.forEach(c => b.push(act(`Helshingel: retrieve ${c.name}`, 'dragonTalent', { dragon: i, card: c.id })));
-      else if (TALENTS.includes(d.name)) b.push(act(`Dragon talent: ${d.name}`, 'dragonTalent', { dragon: i, card: one }));
+      const talent = d.copied || d.name, who = d.copied ? `${d.name} as ${talent}` : talent;
+      if (talent === 'Helshingel') me.discard.forEach(c => b.push(act(`${who}: retrieve ${c.name}`, 'dragonTalent', { dragon: i, card: c.id })));
+      else if (talent === 'Maleoron' || talent === 'Gelaynn') {
+        const key = talent === 'Maleoron' ? 'att' : 'def';
+        if (at && mine === (key === 'att') && i === (mine ? f.unit : at.target)) f.table.forEach((k, n) => { if (k[key]) b.push(act(`${who}: swap ${k[key].name} (card ${n + 1})`, 'dragonTalent', { dragon: i, card: one, clash: n }, !!one)); });
+      } else if (TALENTS.includes(talent)) b.push(act(`Dragon talent: ${who}`, 'dragonTalent', { dragon: i, card: one }));
     });
-    return [lead(`Fight at: ${f.where}. ${mine ? 'Your turn.' : "Opponent's turn."}`), zone(v, 1 - v.seat, f.units[1 - v.seat], f.active !== 1 - v.seat),
-      arena(), zone(v, v.seat, f.units[v.seat], f.active !== v.seat), bar(...b), ...section('Your hand (click to select)', me.hand.map(c => { const b = drawn(card(c.name, c.img, c.id === f.held ? null : () => flip(sel, c.id), sel.includes(c.id)), c.id); if (c.id === f.held) { b.classList.add('locked'); b.disabled = true; } return b; }))];
+    const hand = el('div', { className: 'hand' });
+    hand.append(el('strong', { textContent: 'Your hand (click to select)' }), ...me.hand.map(c => { const b = drawn(card(c.name, c.img, c.id === f.held ? null : () => flip(sel, c.id), sel.includes(c.id)), c.id); if (c.id === f.held) { b.classList.add('locked'); b.disabled = true; } return b; }));
+    const picks = [];
+    if (f.search) picks.push(...section('Deck search: click the card to take', f.search.map(c => card(`${c.name} (${c.cls || 'mana'})`, c.img, () => send('searchTake', { card: c.id })))));
+    if (f.look && f.look.length) {
+      const [x, y] = f.look, place = (label, top, bottom) => act(label, 'arrange', { top, bottom });
+      picks.push(...section('Top of your deck (first card is on top)', f.look.map(c => card(c.name, c.img))), bar(...(y
+        ? [place('Keep order', [0, 1], []), place('Swap them', [1, 0], []), place(`${x.name} to bottom`, [1], [0]), place(`${y.name} to bottom`, [0], [1]), place('Both to bottom', [], [0, 1]), place('Both to bottom, swapped', [], [1, 0])]
+        : [place('Keep on top', [0], []), place('Put on bottom', [], [0])])));
+    }
+    const target = at ? at.target : null, bolts = f.where.startsWith('raid on');
+    return [lead(`Fight at: ${f.where}. ${mine ? 'Your turn.' : "Opponent's turn."}`), zone(v, 1 - v.seat, f.units[1 - v.seat], f.active !== 1 - v.seat, true, { bottom: mine ? target : null, bolts }),
+      arena(), zone(v, v.seat, f.units[v.seat], f.active !== v.seat, true, { top: mine ? f.unit : target, hand, bolts }), ...picks, bar(...b)];
   }
   function combat(v, me) {
     if (v.fight) return fight(v, me);
+    if (v.copy) return [battleLog(v), lead(`Fight at: ${v.copy.where}.`), ...(v.copy.seat !== v.seat ? [say('Your opponent is choosing a talent for Fauxas.')]
+      : [say('Fauxas: choose a dragon talent for this combat.'), bar(...v.copy.options.map(name => act(name, 'copy', { name })), act('No talent', 'copy', { name: null }))])];
     const colors = picked.color || 'red', loc = d => d.location;
     const b = me.dragons.flatMap((d, i) => [
       ...(loc(d) === 'seek' ? [act(`Seek reward: ${d.name}`, 'seek', { dragon: i })] : []),
@@ -335,10 +360,14 @@
       const foe = v.players[1 - v.seat], aim = picked.aim || (picked.aim = []), n = me.ballistas.length;
       raid.push(say(`Aim your ballistas: ${aim.length} of ${n}.`), bar(...foe.dragons.map((d, i) => d.location === 'attack' && action(d.name, aim.length < n, () => { aim.push(i); render(); })), act('Fire', 'aim', { targets: aim }, aim.length === n), action('Clear', true, () => { picked.aim = []; render(); })));
     }
+    if (v.raiding || v.aim) {
+      const i = v.aim && v.aim.seat !== v.seat ? v.seat : 1 - v.seat, p = v.players[i];
+      raid.unshift(...section('Empire under raid', [card(p.empire.name, p.empire.img), ...p.ballistas.map(x => tile(card(art(x).name, art(x).img), `Level ${x.level}, ammo ${x.ammo}`))]));
+    }
     const seeker = me.dragons.findIndex(d => d.location === 'seek');
     if (v.peek) raid.push(...section('Top of the deck', v.peek.map(c => card(c.name, c.img))), bar(act('Keep this order', 'seek', { dragon: seeker, order: [0, 1] }), act('Swap them', 'seek', { dragon: seeker, order: [1, 0] }, v.peek.length > 1)));
     else if (seeker >= 0 && v.locations.seek.reward.reorder) raid.push(bar(...LANES.map(lane => act(`Look at ${lane} deck`, 'peek', { lane }))));
-    return [battleLog(v), lead(v.ready[v.seat] ? 'Waiting for your opponent.' : 'Claim rewards and raid, then finish.'), bar(...b), ...raid, act('Finish combat phase', 'done', {}, !v.ready[v.seat])];
+    return [battleLog(v), lead(v.ready[v.seat] ? 'Waiting for your opponent.' : 'Claim rewards and raid, then finish.'), bar(...b), ...raid, ...(v.rewards.length ? [el('h2', { textContent: 'Rewards claimed' }), ...v.rewards.map(say)] : [say('No rewards claimed yet.')]), act('Finish claiming', 'done', {}, !v.ready[v.seat])];
   }
   function levelup(v, me) {
     const b = me.dragons.flatMap((d, i) => [
@@ -347,9 +376,16 @@
         return costly(`Grow ${d.name} ${size} (${SIZES[size].xp} XP)`, mkCost(0, 0, { [color]: SIZES[size].essence }), 'grow', { dragon: i, size, pay: payment() }); }),
       ...(d.hero ? ['command', 'ride', 'raid'].map(stat => act(`${d.hero.name}: ${stat} (2 XP, has ${d.hero.experience})`, 'raiseStat', { dragon: i, who: 'hero', stat })) : []),
       ...['hero', 'dragon'].flatMap(who => (((who === 'hero' ? d.hero : d) || {}).abilities || []).map(x => act(`Upgrade ${art(x).name} (${art(x).passive ? 2 : 1} XP)`, 'upgrade', { dragon: i, who, ability: x.id })))]);
+    const learning = me.kingdomHand.flatMap((c, card) => (c.kind !== 'ability' ? [] : me.dragons.flatMap((d, i) => ['hero', 'dragon'].flatMap(who => {
+      const u = who === 'hero' ? d.hero : d;
+      const fits = u && (c.dragon ? who === 'dragon' && (!c.dragonType || c.dragonType === d.type)
+        : who === 'hero' ? !c.heroCls || c.heroCls === u.cls : d.type === 'arcane' && c.heroCls === 'mage');
+      return fits && !(u.abilities || []).some(x => x.id === c.id) ? [act(`${u.name}: learn ${c.name} (1 XP, has ${u.experience})`, 'learn', { card, dragon: i, who }, u.experience >= 1)] : [];
+    }))));
+    const sizes = Object.entries(SIZES).map(([size, g]) => sized({ size }, say(`${size}: ${g.xp} XP + ${g.essence} essence. Health ${g.health}, stamina ${g.stamina}, ride ${g.ride} (no rider), melee and breath +${g.bonus}, type resistance +1.`)));
     const other = lead(v.ready[1 - v.seat] ? 'Your opponent has finished levelling up.' : 'Your opponent is levelling up at the same time.');
     if (v.ready[v.seat]) return [lead('You have finished. Waiting for your opponent.'), other];
-    return [other, bar(...b), act('Finish level up', 'done', {}), ...purse(me)];
+    return [other, ...sizes, bar(...b, ...learning), act('Finish level up', 'done', {}), ...purse(me)];
   }
   const restart = v => bar(act(v.again[v.seat] ? 'Restart requested' : v.again[1 - v.seat] ? 'Accept restart' : 'Restart game', 'restart', {}, !v.again[v.seat]));
   function play(v) {
@@ -358,7 +394,7 @@
     const steps = { kingdom, buy, fly: flying, combat, levelup };
     const head = el('p', { className: 'turn round' });
     head.append(el('span', { innerHTML: num(`Round ${v.round}.`) }), el('img', { className: 'dom', src: DOMINANCE_ICON, alt: 'Dominance' }),
-      el('span', { innerHTML: num(`${v.dominance * (v.seat ? -1 : 1)}`) }));
+      el('span', { innerHTML: (n => num(`${n >= 1 && n <= 3 ? '+' : ''}${n}.`))(v.dominance * (v.seat ? -1 : 1)) }));
     const lift = body => { // the screen's explanation joins the round line
       const isLead = n => n.classList.contains('lead');
       head.append(...body.filter(isLead).map(n => el('span', { textContent: n.textContent })));
@@ -367,12 +403,12 @@
     if (v.raid) return lift(raidScreen(v, me));
     if (v.fight) return lift(fight(v, me));
     const rich = ['kingdom', 'buy', 'levelup'].includes(v.phase), home = v.phase === 'kingdom';
-    return lift([...(rich ? [stats(me)] : []), ...(v.phase === 'combat' && !v.fight ? v.log.map(say) : []), ...steps[v.phase](v, me),
+    return lift([...(rich ? [stats(me)] : []), ...(v.phase === 'combat' && !v.fight ? v.log.map(say) : []), ...(v.phase === 'buy' ? [] : section('Your empire', holdings(me, true, v.phase !== 'combat'))), ...steps[v.phase](v, me),
       // the buy screen has no empire card, dragons or heroes
       ...(v.phase === 'buy' ? [...section('Your buildings', holdings(me, false)), ...section("Opponent's buildings", holdings(foe, false))]
-        : [...section('Your units', units(me)), ...(home && !v.ready[v.seat] && !v.needEgg ? market(v) : []), ...section('Your empire', holdings(me, home)),
+        : [...section('Your units', units(me)), ...(home && !v.ready[v.seat] && !v.needEgg ? market(v) : []),
           ...(rich ? [stats(foe, 'Opponent:', `Kingdom hand ${foe.kingdomCount}, trainer ${foe.trainerCount}.`)] : []),
-          ...section("Opponent's units", units(foe)), ...section("Opponent's empire", holdings(foe, home))])]);
+          ...section("Opponent's empire", holdings(foe, true, v.phase !== 'combat')), ...section("Opponent's units", units(foe))])]);
   }
 
   let browse = null, phaseSeen = '';
@@ -391,6 +427,7 @@
 
   function render() {
     CardZoom.hide();
+    board.dataset.phase = view && !browse ? view.phase : '';
     const phase = view ? view.phase : 'setup';
     [...nav.children].forEach(b => {
       const p = b.dataset.phase;
