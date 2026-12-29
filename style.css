@@ -98,3 +98,14 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .hand{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
 .hand strong{width:100%;font-size:13px}
 .hand .card{height:calc(var(--h)*.6)}
+#lobby #debugMode{width:auto}
+#debugBox{position:fixed;right:8px;bottom:8px;z-index:900;display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-size:13px}
+#debugBox[hidden]{display:none}
+#debugBox button,#debugBox select{padding:3px 8px;background:var(--wood);color:var(--parchment);border:1px solid var(--gold);font:inherit;cursor:pointer}
+#debugBox button[aria-pressed=true]{background:var(--gold);color:var(--night)}
+#debugBox .keys{display:flex;align-items:center;gap:4px;padding:4px;background:var(--night);border:1px dashed var(--gold)}
+#debugBox .menu{display:flex;flex-direction:column;gap:6px;width:min(280px,calc(100vw - 16px));max-height:70vh;padding:8px;background:var(--night);border:1px solid var(--gold);text-transform:capitalize}
+#debugBox label{display:flex;justify-content:space-between;gap:8px}
+#debugBox .list{display:grid;gap:3px;overflow-y:auto;min-height:120px}
+#debugBox .list button{display:flex;align-items:center;gap:6px;text-align:left}
+#debugBox .list img{width:28px;height:36px;object-fit:contain}

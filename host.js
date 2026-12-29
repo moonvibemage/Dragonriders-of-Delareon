@@ -358,7 +358,7 @@
     restart(s, seat) {
       need(s.stage === 'play', 'No game to restart');
       s.again = s.again || [false, false]; s.again[seat] = true;
-      if (s.again.every(Boolean)) { const rev = s.rev; Object.keys(s).filter(k => k !== 'last').forEach(k => delete s[k]); Object.assign(s, fresh(), { last: s.last, rev }); }
+      if (s.again.every(Boolean)) { const rev = s.rev; Object.keys(s).filter(k => k !== 'last' && k !== 'debug').forEach(k => delete s[k]); Object.assign(s, fresh(), { last: s.last, rev }); }
     },
     fly(s, seat, a) {
       need(s.stage === 'play'); phase(s.game, 'fly');
@@ -399,6 +399,45 @@
     },
   };
 
+  // ---- Debug moves (host screen only) ----
+  const anyOf = a => pick(a, rng);
+  function forceNext(s) {
+    if (s.stage === 'setup') return [0, 1].filter(i => !s.choices[i]).forEach(i => FLOW.setup(s, i, {
+      empire: anyOf(s.offers[i].empires).name, hero: anyOf(s.offers[i].heroes).name, mountains: shuffle([0, 1, 2], rng).slice(0, 2) }));
+    if (s.stage === 'draft') { while (s.stage === 'draft') { const now = replay(s.seed, s.picks); FLOW.draft(s, now.seat, { card: anyOf(now.options).id }); } return; }
+    const g = s.game;
+    need(g.winner === null, 'The game is over');
+    if (g.phase === 'kingdom') [0, 1].forEach(i => { if (eggPending(g, i)) {
+      const usable = g.players[i].mountains.map((m, k) => (g.eggSupply[mountainColor(m)].length ? k : -1)).filter(k => k >= 0);
+      chooseEggMountain(g, i, anyOf(usable)); } });
+    if (g.phase === 'buy') { while (g.buy.step === 'advance') buyAdvance(g.buy, g.buy.turn, anyOf(LANES)); g.buy.done = true; }
+    if (g.phase === 'fly') { // random legal orders and defenders; this moves on to combat by itself
+      if (!s.defend.some(Boolean)) [0, 1].filter(i => !s.orders[i]).forEach(i => FLOW.fly(s, i, { orders: g.players[i].dragons.map(d =>
+        anyOf(Object.keys(FLY_COST).filter(to => to === 'rest' || (d.hero && d.stamina > 0 && d.stamina >= FLY_COST[to])))) }));
+      while (s.defend.some(Boolean)) {
+        const i = s.defend.indexOf(true);
+        FLOW.defend(s, i, { units: g.players[i].dragons.map((d, k) => (d.location !== 'defend' && (d.location === 'rest' || d.stamina > 0) && rng() < 0.5 ? k : -1)).filter(k => k >= 0) });
+      }
+      return;
+    }
+    if (g.phase === 'combat') { // fights and raids are skipped, not played out
+      const c = s.combat, unrewarded = c || s.copy || s.fights.length;
+      if (c) {
+        if (c.flee) { (c.flee.shown || []).forEach((cards, i) => g.players[i].deck.unshift(...cards.splice(0))); c.flee = null; }
+        finishCombat(c);
+      }
+      s.combat = null; s.copy = null; s.fights = [];
+      if (unrewarded) nextFight(s);
+      g.players.forEach((p, i) => {
+        recoverCards(p, rng);
+        const here = at(g, i, 'seek');
+        if (g.winner === null && here.length && !g.claimed[`${i}:seek`]) seekReward(g, i, anyOf(here), {});
+      });
+    }
+    if (g.winner === null) advance(s);
+  }
+  const DEBUG = { debugNext: forceNext, debugAdd: (s, seat, a) => Debug.add(s, seat, a) };
+
   // ---- What one seat may see: built field by field, so new engine data stays hidden by default ----
   const take = (o, keys) => o && Object.fromEntries(keys.split(' ').filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   const sorted = cards => [...cards].sort((a, b) => a.id.localeCompare(b.id));
@@ -430,7 +469,7 @@
         joust: Object.fromEntries(c.entrants[seat].filter(u => rank(u, 'joustchamp')).map(u => [idx(u, seat), game.players[seat].deck.slice(0, 2)])) } };
   };
   const view = (state, seat) => {
-    const head = { rev: state.rev, seat, stage: state.stage, again: state.again || [false, false] };
+    const head = { debug: !!state.debug, rev: state.rev, seat, stage: state.stage, again: state.again || [false, false] };
     if (state.stage === 'setup') return structuredClone({ ...head, phase: 'setup', chosen: state.choices.map(Boolean), offer: state.choices[seat] ? null : state.offers[seat] });
     if (state.stage === 'draft') {
       const now = replay(state.seed, state.picks);
@@ -478,13 +517,20 @@
     clear() { const id = room; if (id) db('readwrite', s => s.delete(id)); room = state = null; },
     async ensure() { await ready; if (!state || !state.stage) { state = fresh(); await save(); } },
     buildGame,
+    async setDebug(on) {
+      await ready;
+      if (!on && !(state && state.debug)) return;
+      if (!state || !state.stage) state = fresh();
+      state.debug = on; await save();
+    },
     async view(seat) { await ready; return state && view(state, seat); },
-    async act(seat, n, name, args) {
+    async act(seat, n, name, args, local) { // local: from the host's own screen, never from the network
       await ready;
       if (!state || !state.stage) return 'The game has not started yet';
-      if (!Number.isSafeInteger(n) || n <= state.last[seat]) return 'That move was already received';
+      if (!local && (!Number.isSafeInteger(n) || n <= state.last[seat])) return 'That move was already received';
       try {
-        need(typeof name === 'string' && (Object.hasOwn(ACTIONS, name) || Object.hasOwn(FLOW, name)), 'Unknown move');
+        const debug = !!(local && state.debug && Object.hasOwn(DEBUG, name));
+        need(debug || (typeof name === 'string' && (Object.hasOwn(ACTIONS, name) || Object.hasOwn(FLOW, name))), 'Unknown move');
         const next = structuredClone(state);
         const a = args && typeof args === 'object' ? args : {};
         const live = () => [next.combat, ...(next.raids || [])].filter(Boolean);
@@ -496,7 +542,8 @@
         // a committed attack card cannot be used for anything else
         const uses = [a.card, a.dragonCard, a.boil, ...(Array.isArray(a.cards) ? a.cards : []), ...(Array.isArray(a.mana) ? a.mana : [])];
         need(!(next.hold && next.combat && seat === next.combat.active && uses.includes(next.hold)), 'That card is already down as your attack');
-        if (Object.hasOwn(FLOW, name)) FLOW[name](next, seat, a);
+        if (debug) DEBUG[name](next, seat, a);
+        else if (Object.hasOwn(FLOW, name)) FLOW[name](next, seat, a);
         else {
           need(next.stage === 'play', 'Setup is not finished');
           need(!(['kingdom', 'levelup'].includes(next.game.phase) && next.ready[seat]), 'You already finished this phase');
@@ -504,8 +551,8 @@
           if (next.game.phase === 'buy' && next.game.buy.done) advance(next);
         }
         [...live(), ...sessions()].forEach(c => { delete c.rng; });
-        if (next.stage === 'play' && state.stage === 'play') { journal(state, next, seat, name, a); gains(state, next, name); }
-        next.rev += 1; next.last[seat] = n; state = next;
+        if (!debug && next.stage === 'play' && state.stage === 'play') { journal(state, next, seat, name, a); gains(state, next, name); }
+        next.rev += 1; if (!local) next.last[seat] = n; state = next;
       } catch (e) { return e.constructor === Error ? e.message : 'Move not allowed'; }
       await save();
       return null;

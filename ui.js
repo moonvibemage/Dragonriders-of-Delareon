@@ -450,7 +450,7 @@
     const hand = ((view.players && view.players[view.seat].hand) || []).map(c => c.id);
     fresh = hand.filter(id => !seen.includes(id)); seen = hand;
     const me = view.players && view.players[view.seat];
-    const now = [view.stage, view.pick, view.round, view.phase, view.buy && view.buy.step, me && me.kingdomCount, me && me.reserveCount, me && me.handCount, view.fight && view.fight.active, view.fight && !!view.fight.attack, view.left, view.step && view.step.at, view.aim && view.aim.seat, view.structs && view.structs.name, view.raid && view.raid.phase].join(':'); // selections reset when the choice in front of you changes
+    const now = [view.seat, view.stage, view.pick, view.round, view.phase, view.buy && view.buy.step, me && me.kingdomCount, me && me.reserveCount, me && me.handCount, view.fight && view.fight.active, view.fight && !!view.fight.attack, view.left, view.step && view.step.at, view.aim && view.aim.seat, view.structs && view.structs.name, view.raid && view.raid.phase].join(':'); // selections reset when the choice in front of you changes
     if (now !== context) { context = now; picked = {}; }
     render();
   });

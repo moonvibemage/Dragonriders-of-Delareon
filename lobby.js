@@ -9,6 +9,7 @@
     $('status').dataset.state = state;
     $('note').textContent = note;
     $('start').hidden = playing;
+    $('debugRow').hidden = role === 'guest';
     $('end').hidden = !playing;
     $('invite').hidden = !(role === 'host' && state !== 'connected');
     if (role === 'host') { $('link').value = `${location.href.split('#')[0]}#join=${code}`; }
