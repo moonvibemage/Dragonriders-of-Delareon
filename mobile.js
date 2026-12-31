@@ -68,22 +68,24 @@ const MobileView = (() => {
       const select = on => { if (find() && pressed() !== on) press(find()); };
       // actions that only become available once this card is selected (not probed in setup, where it would drop picks)
       let extra = [];
-      if (selectable && board().dataset.phase !== 'setup') {
+      const fighting = board().dataset.phase === 'combat';
+      if (selectable && !fighting && board().dataset.phase !== 'setup') {
         select(false);
         const base = usable().map(x => x.textContent);
         select(true);
         extra = usable().map(x => x.textContent).filter(t => !base.includes(t));
         select(was);
-      } else if (selectable && usable().concat([...board().querySelectorAll('button.action')]).some(x => x.textContent === 'Take card')) extra = ['Take card'];
+      } else if (selectable && !fighting && usable().concat([...board().querySelectorAll('button.action')]).some(x => x.textContent === 'Take card')) extra = ['Take card'];
       const big = document.createElement('div'), frame = document.createElement('div'), keys = document.createElement('div');
       big.id = 'press'; frame.className = 'frame'; keys.className = 'keys';
-      const button = (text, run) => { const x = document.createElement('button'); x.type = 'button'; x.className = 'action'; x.textContent = text; x.onclick = () => { big.remove(); run && run(); }; keys.append(x); };
-      if (selectable) button(was ? 'Deselect' : 'Select', () => select(!was));
-      else if (card.onclick) button('Choose', () => find() && press(find()));
+      const button = (text, run, to = keys, cls = 'action') => { const x = document.createElement('button'); x.type = 'button'; x.className = cls; x.textContent = text; x.onclick = () => { big.remove(); run && run(); }; to.append(x); return x; };
+      const close = () => { if (selectable) select(false); };
       extra.forEach(text => button(text, () => { if (selectable) select(true); const x = usable().find(y => y.textContent === text); x && x.click(); }));
-      button('Close');
       frame.append(img.cloneNode(), keys); big.append(frame);
-      big.onclick = ev => { if (ev.target === big) big.remove(); };
+      if (selectable) button('Select', () => select(true), frame, 'pick');
+      else if (card.onclick) button('Select', () => find() && press(find()), frame, 'pick');
+      button('✕', close, frame, 'shut').setAttribute('aria-label', 'Close');
+      big.onclick = ev => { if (ev.target === big) { big.remove(); close(); } };
       stage.append(big);
     }, true);
     apply();

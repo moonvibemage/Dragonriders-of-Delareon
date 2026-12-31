@@ -58,7 +58,7 @@
   }
   function draft(v) {
     const mine = v.turn === v.seat;
-    const offer = v.options.map(c => card(`${c.name} (${c.cls})`, c.img, mine ? () => { picked.card = c.id; render(); } : null, picked.card === c.id));
+    const offer = v.options.map(c => card(`${c.name} (${c.cls})`, c.img, mine ? () => { picked.card = picked.card === c.id ? null : c.id; render(); } : null, picked.card === c.id));
     const taken = seat => v.taken[seat].map(c => card(`${c.name} (${c.cls})`, c.img));
     return [say(`Draft pick ${v.pick + 1} of 12. ${mine ? 'Your turn.' : "Opponent's turn."}`), ...section('On offer', offer),
       action('Take card', mine && !!picked.card && v.taken[v.seat].length < 6, () => Session.act('draft', { card: picked.card })),
@@ -108,7 +108,7 @@
   const mobile = () => document.body.classList.contains('m');
   const laneName = l => (l === 'buymana' ? 'mana' : l);
   let laneTab = 0;
-  const TABS = [['Battle', ['dragon', 'class']], ['Heroes, abilities', ['hero', 'ability']], ['Build, items, mana', ['structure', 'magic', 'buymana']]];
+  const TABS = [['Battle, heroes, abilities', ['dragon', 'class', 'hero', 'ability']], ['Build, items, mana', ['structure', 'magic', 'buymana']]];
   function market(v, onPick) {
     const grid = el('div', { className: 'market' });
     grid.append(...(mobile() ? TABS[laneTab][1] : LANES).map(lane => {
@@ -124,7 +124,7 @@
       box.append(el('strong', { textContent: `${lane === 'buymana' ? 'Mana' : lane} lane` }), ...row);
       return box;
     }));
-    return [...(mobile() ? [bar(...TABS.map(([name], i) => action(name, true, () => { laneTab = i; render(); })))] : []), grid];
+    return [...(mobile() ? [bar(...TABS.map(([name], i) => { const b = action(name, true, () => { laneTab = i; render(); }); b.classList.add('tab'); b.setAttribute('aria-pressed', laneTab === i); return b; }))] : []), grid];
   }
   function kingdom(v, me) {
     const picks = chosenEggs();
@@ -150,7 +150,7 @@
   function buy(v, me) {
     const mine = v.buy.turn === v.seat, advancing = v.buy.step === 'advance';
     const head = [lead(`${mine ? 'Your turn' : "Opponent's turn"}: ${advancing ? 'advance a lane' : 'buy, upgrade or skip'}. ${v.buy.note}`)];
-    if (advancing) return [...head, bar(...LANES.map(lane => act(`Advance ${laneName(lane)} lane`, 'buyAdvance', { lane }, mine))), ...market(v)];
+    if (advancing) return [...head, bar(el('strong', { textContent: 'Advance:' }), ...LANES.map(lane => act(`${laneName(lane)} lane`, 'buyAdvance', { lane }, mine))), ...market(v)];
     const [lane, slot] = picked.buy ? picked.buy.split(':') : [];
     const chosen = lane && (slot === '3' ? v.market[lane].pileTop : v.market[lane].slots[slot]);
     const purchase = extra => ({ type: 'buy', lane, slot: Number(slot), pay: payment(), ...extra });
@@ -467,6 +467,7 @@
 
   function render() {
     CardZoom.hide();
+    document.body.classList.toggle('ingame', !!view);
     document.body.classList.toggle('inplay', !!view && view.stage === 'play');
     board.dataset.phase = view && !browse ? view.phase : '';
     const phase = view ? view.phase : 'setup';
