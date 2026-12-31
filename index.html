@@ -5,36 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Dragonriders of Delareon</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;700&family=Cinzel:wght@600&display=swap">
-<link rel="stylesheet" href="./style.css?v=25">
+<link rel="stylesheet" href="./style.css?v=26">
 </head>
 <body>
 <div id="safe" style="min-height:100%"><div id="stage">
 <header>
 <nav id="phases" aria-label="Game states"></nav>
 <img id="logo" src="./logo_dod.PNG" alt="Dragonriders of Delareon">
+<button id="menu" type="button">Menu</button>
 <section id="lobby">
 <div><strong id="status" role="status"></strong> <span id="seat"></span> <button id="end" type="button" hidden>End game</button></div>
 <div id="start"><button id="resume" type="button" hidden>Resume last game</button> <button id="create" type="button">Create game</button> <input id="code" aria-label="Invitation link or code" placeholder="Invitation link or code"> <button id="join" type="button">Join game</button></div>
 <div id="invite" hidden><input id="link" aria-label="Invitation link" readonly> <button id="copy" type="button">Copy link</button></div>
 <label id="debugRow"><input id="debugMode" type="checkbox"> Debug menu</label>
 <div id="note"></div>
-<div><button id="relay" type="button">Test relay</button> <span id="relayResult" role="status"></span> <small>Version 25</small></div>
+<div id="relayRow"><button id="relay" type="button">Test relay</button> <span id="relayResult" role="status"></span> <small>Version 26</small></div>
 </section>
 </header>
 <main id="board"></main>
 </div></div>
 <img id="zoom" alt="" hidden>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="./config.js?v=25"></script>
-<script src="./engine.js?v=25"></script>
-<script src="./debug.js?v=25"></script>
-<script src="./hover.js?v=25"></script>
-<script src="./altitude_wing.js?v=25"></script>
-<script src="./ui.js?v=25"></script>
-<script src="./net.js?v=25"></script>
-<script src="./host.js?v=25"></script>
-<script src="./session.js?v=25"></script>
-<script src="./mobile.js?v=25"></script>
-<script src="./lobby.js?v=25"></script>
+<script src="./config.js?v=26"></script>
+<script src="./engine.js?v=26"></script>
+<script src="./debug.js?v=26"></script>
+<script src="./hover.js?v=26"></script>
+<script src="./altitude_wing.js?v=26"></script>
+<script src="./ui.js?v=26"></script>
+<script src="./net.js?v=26"></script>
+<script src="./host.js?v=26"></script>
+<script src="./session.js?v=26"></script>
+<script src="./mobile.js?v=26"></script>
+<script src="./lobby.js?v=26"></script>
 </body>
 </html>

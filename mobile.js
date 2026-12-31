@@ -19,7 +19,7 @@ const MobileView = (() => {
       width: (turned ? h : w) + 'px', height: (turned ? w : h) + 'px',
       transform: turned ? `translateX(${w}px) rotate(90deg)` : 'none'
     });
-    stage.style.setProperty('--h', Math.round((turned ? wrap.clientWidth : wrap.clientHeight) * .34) + 'px');
+    stage.style.setProperty('--h', Math.round((turned ? wrap.clientWidth : wrap.clientHeight) * .26) + 'px');
     prompt.style.display = upright && !rotated ? 'flex' : 'none';
     onChange && onChange();
   }
@@ -52,21 +52,40 @@ const MobileView = (() => {
     prompt.append('Please rotate your phone', checkbox());
     document.body.append(prompt);
     addEventListener('resize', apply);
-    // long press enlarges a card; a normal tap still selects it
-    let timer, held = false;
-    const cancel = () => clearTimeout(timer);
-    stage.addEventListener('pointerdown', e => {
-      held = false;
-      const img = touch() && e.target.closest('.card') && e.target.closest('.card').querySelector('img');
-      if (img) timer = setTimeout(() => {
-        held = true;
-        const big = document.createElement('div'), copy = img.cloneNode();
-        big.id = 'press'; big.append(copy); big.onclick = () => big.remove();
-        stage.append(big);
-      }, 450);
-    });
-    ['pointerup', 'pointercancel', 'pointermove'].forEach(t => stage.addEventListener(t, e => { if (t !== 'pointermove' || Math.hypot(e.movementX, e.movementY) > 4) cancel(); }));
-    stage.addEventListener('click', e => { if (held) { held = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    // a tap enlarges the card; its buttons drive the normal card and action buttons underneath
+    let replay = false;
+    const board = () => document.getElementById('board');
+    const press = el => { replay = true; el.click(); replay = false; };
+    const usable = () => [...board().querySelectorAll('button.action:not(:disabled)')];
+    stage.addEventListener('click', e => {
+      const card = e.target.closest('#board .card'), img = card && card.querySelector('img');
+      if (replay || !touch() || !img) return;
+      e.stopPropagation(); e.preventDefault();
+      const index = [...board().querySelectorAll('.card')].indexOf(card);
+      const find = () => board().querySelectorAll('.card')[index];
+      const pressed = () => find() && find().getAttribute('aria-pressed') === 'true';
+      const selectable = card.hasAttribute('aria-pressed') && !!card.onclick, was = pressed();
+      const select = on => { if (find() && pressed() !== on) press(find()); };
+      // actions that only become available once this card is selected (not probed in setup, where it would drop picks)
+      let extra = [];
+      if (selectable && board().dataset.phase !== 'setup') {
+        select(false);
+        const base = usable().map(x => x.textContent);
+        select(true);
+        extra = usable().map(x => x.textContent).filter(t => !base.includes(t));
+        select(was);
+      } else if (selectable && usable().concat([...board().querySelectorAll('button.action')]).some(x => x.textContent === 'Take card')) extra = ['Take card'];
+      const big = document.createElement('div'), frame = document.createElement('div'), keys = document.createElement('div');
+      big.id = 'press'; frame.className = 'frame'; keys.className = 'keys';
+      const button = (text, run) => { const x = document.createElement('button'); x.type = 'button'; x.className = 'action'; x.textContent = text; x.onclick = () => { big.remove(); run && run(); }; keys.append(x); };
+      if (selectable) button(was ? 'Deselect' : 'Select', () => select(!was));
+      else if (card.onclick) button('Choose', () => find() && press(find()));
+      extra.forEach(text => button(text, () => { if (selectable) select(true); const x = usable().find(y => y.textContent === text); x && x.click(); }));
+      button('Close');
+      frame.append(img.cloneNode(), keys); big.append(frame);
+      big.onclick = ev => { if (ev.target === big) big.remove(); };
+      stage.append(big);
+    }, true);
     apply();
   }
   return { init, set, checkbox, point, isRotated: () => turned };

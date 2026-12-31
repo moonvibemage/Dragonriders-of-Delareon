@@ -7,6 +7,7 @@
     $('resume').hidden = playing || !Net.lastGame();
     $('status').textContent = TEXT[state];
     $('status').dataset.state = state;
+    $('menu').dataset.state = state;
     $('note').textContent = note;
     $('start').hidden = playing;
     $('debugRow').hidden = role === 'guest';
@@ -15,6 +16,7 @@
     if (role === 'host') { $('link').value = `${location.href.split('#')[0]}#join=${code}`; }
     $('seat').textContent = role ? `You are Player ${role === 'host' ? 1 : 2}` : '';
   };
+  $('menu').onclick = () => { document.body.classList.toggle('menu'); dispatchEvent(new Event('fit')); };
   $('create').onclick = () => Net.host();
   $('resume').onclick = () => Net.host(Net.lastGame());
   $('join').onclick = () => Net.join($('code').value);
@@ -46,7 +48,7 @@
     safe.style.cssText = 'position:fixed;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
     $('lobby').append(MobileView.checkbox());
     // no redraw needed: the CSS follows the stage size
-    MobileView.init(safe, $('stage'), () => {});
+    MobileView.init(safe, $('stage'), () => dispatchEvent(new Event('fit')));
   }
   Net.start();
 })();

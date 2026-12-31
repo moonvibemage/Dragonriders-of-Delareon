@@ -407,13 +407,13 @@
     const me = v.players[v.seat], foe = v.players[1 - v.seat];
     const steps = { kingdom, buy, fly: flying, combat, levelup };
     const head = el('p', { className: 'turn round' });
-    head.append(el('span', { innerHTML: num(`Round ${v.round}.`) }), el('img', { className: 'dom', src: DOMINANCE_ICON, alt: 'Dominance' }),
-      el('span', { innerHTML: (n => num(`${n >= 1 && n <= 3 ? '+' : ''}${n}.`))(v.dominance * (v.seat ? -1 : 1)) }));
     const lead1 = v.dominance * (v.seat ? -1 : 1);
     const track = el('aside', { className: 'track' }), steps7 = el('div', {});
     steps7.append(...[-3, -2, -1, 0, 1, 2, 3].map(n => el('i', { className: n === Math.max(-3, Math.min(3, lead1)) ? 'now' : '' })));
     steps7.setAttribute('aria-label', `Dominance ${lead1}`);
-    track.append(el('img', { src: DOMINANCE_ICON, alt: 'Dominance' }), steps7);
+    const key = el('div', {});
+    key.append(el('img', { src: DOMINANCE_ICON, alt: 'Dominance' }), el('b', { textContent: `R${v.round}` }));
+    track.append(key, steps7);
     const lift = body => { // the screen's explanation joins the round line
       const isLead = n => n.classList.contains('lead');
       head.append(...body.filter(isLead).map(n => el('span', { textContent: n.textContent })));
@@ -422,6 +422,16 @@
     if (v.raid) return lift(raidScreen(v, me));
     if (v.fight) return lift(fight(v, me));
     const rich = ['kingdom', 'buy', 'levelup'].includes(v.phase), home = v.phase === 'kingdom';
+    if (mobile()) { // one group at a time, so nothing has to scroll
+      const groups = {
+        Actions: [...(rich ? [stats(me)] : []), ...(v.phase === 'combat' ? v.log.slice(-3).map(say) : []), ...steps[v.phase](v, me)],
+        Yours: [...section('Your empire', holdings(me, true, v.phase !== 'combat')), ...(v.phase === 'buy' ? [] : section('Your units', units(me)))],
+        Opponent: [stats(foe, 'Opponent:', `Kingdom hand ${foe.kingdomCount}, trainer ${foe.trainerCount}.`), ...section("Opponent's empire", holdings(foe, v.phase !== 'buy', v.phase !== 'combat')), ...(v.phase === 'buy' ? [] : section("Opponent's units", units(foe)))],
+        ...(home && !v.ready[v.seat] && !v.needEgg && { Market: market(v) }),
+      };
+      const open = groups[group] ? group : 'Actions';
+      return lift([bar(...Object.keys(groups).map(n => { const b = action(n, true, () => { group = n; render(); }); b.setAttribute('aria-pressed', n === open); return b; })), ...groups[open]]);
+    }
     return lift([...(rich ? [stats(me)] : []), ...(v.phase === 'combat' && !v.fight ? v.log.map(say) : []), ...(v.phase === 'buy' ? [] : section('Your empire', holdings(me, true, v.phase !== 'combat'))), ...steps[v.phase](v, me),
       // the buy screen has no empire card, dragons or heroes
       ...(v.phase === 'buy' ? [...section('Your buildings', holdings(me, false)), ...section("Opponent's buildings", holdings(foe, false))]
@@ -430,7 +440,18 @@
           ...section("Opponent's empire", holdings(foe, true, v.phase !== 'combat')), ...section("Opponent's units", units(foe))])]);
   }
 
-  let browse = null, phaseSeen = '';
+  let browse = null, phaseSeen = '', group = 'Actions';
+  // phones: shrink the screen until it fits, so there is no scrolling
+  function fit() {
+    const box = board.querySelector(':scope > .fit');
+    if (!box) return;
+    let z = 1;
+    const apply = () => Object.assign(box.style, { width: `${100 / z}%`, transform: `scale(${z})` });
+    apply();
+    while (z > 0.4 && box.offsetHeight * z > board.clientHeight - 4) { z -= 0.05; apply(); }
+    board.style.overflow = box.offsetHeight * z > board.clientHeight ? 'auto' : 'hidden';
+  }
+  addEventListener('fit', () => requestAnimationFrame(fit));
   // read-only look at another game state
   function status(v, p) {
     const me = v.players[v.seat], foe = v.players[1 - v.seat];
@@ -446,6 +467,7 @@
 
   function render() {
     CardZoom.hide();
+    document.body.classList.toggle('inplay', !!view && view.stage === 'play');
     board.dataset.phase = view && !browse ? view.phase : '';
     const phase = view ? view.phase : 'setup';
     [...nav.children].forEach(b => {
@@ -458,6 +480,11 @@
     const scroll = () => board.querySelectorAll('.log').forEach(d => { d.scrollTop = d.scrollHeight; });
     queueMicrotask(scroll);
     board.replaceChildren(...(error ? [el('p', { className: 'error', role: 'alert', textContent: error })] : []), ...(view ? (browse ? status(view, browse) : { setup, draft, play }[view.stage](view)) : [say('Create or join a game to begin.')]));
+    if (mobile()) {
+      const box = el('div', { className: 'fit' });
+      box.append(...[...board.children].filter(n => !n.classList.contains('track')));
+      board.prepend(box); fit(); requestAnimationFrame(fit);
+    }
   }
   PHASE_LIST.forEach(p => {
     const s = el('button', { type: 'button', textContent: LABELS[p], onclick: () => { browse = view && p !== view.phase ? p : null; render(); } });
