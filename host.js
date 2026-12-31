@@ -55,7 +55,7 @@
     return { stage: 'setup', rev: 1, last: [0, 0], offers: [a, b], choices: [null, null] };
   };
   const buildGame = (choices, decks, first) => newGame(choices.map((c, i) => setupPlayer({ ...c, deck: decks[i] }, rng)), rng, first);
-  const reset = s => Object.assign(s, { copy: null, veil: false, ready: [false, false], orders: [null, null], defend: [false, false], raids: [null, null], raid: null, riders: [null, null], combat: null, structs: null, step: null, aim: null, peek: [null, null], rewards: [], fights: [], hold: null, chase: [undefined, undefined] });
+  const reset = s => Object.assign(s, { clashAsk: null, copy: null, veil: false, ready: [false, false], orders: [null, null], defend: [false, false], raids: [null, null], raid: null, riders: [null, null], combat: null, structs: null, step: null, aim: null, peek: [null, null], rewards: [], fights: [], hold: null, chase: [undefined, undefined] });
   const advance = s => { nextPhase(s.game, rng); reset(s); if (s.game.phase === 'combat') begin(s); };
   const at = (g, seat, loc) => g.players[seat].dragons.filter(d => d.location === loc && d.health > 0);
   function begin(s) {
@@ -64,12 +64,17 @@
     nextFight(s);
   }
   const sidesAt = (s, where) => { const m = where.match(/Player (\d)/); return m ? empireCombat(s.game, 2 - Number(m[1])) : [at(s.game, 0, where), at(s.game, 1, where)]; };
+  // Both players first choose whether the vanguard or the top card goes into the command clash.
   function startFight(s, where, sides, copies) {
-    s.combat = createCombat(s.game, sides, copies, rng); s.where = where;
+    placeVanguards(s.game, rng);
+    s.clashAsk = { where, copies, use: [null, null] };
+  }
+  function openFight(s, where, sides, copies, use) {
+    s.combat = createCombat(s.game, sides, copies, rng, use); s.where = where;
     s.game.players.forEach((p, i) => show(s, i, p.deck[0]));
   }
   function nextFight(s) {
-    s.combat = null; s.step = null; s.hold = null; s.veil = false; s.chase = [undefined, undefined];
+    s.clashAsk = null; s.combat = null; s.step = null; s.hold = null; s.veil = false; s.chase = [undefined, undefined];
     while (s.fights.length && s.game.winner === null) {
       const where = s.fights.shift(), sides = sidesAt(s, where);
       if (!(sides && sides.every(l => l.length))) continue;
@@ -94,6 +99,9 @@
   const fighting = fn => (s, seat, a) => { need(s.combat && s.game.winner === null, 'There is no fight now'); fn(s.combat, seat, a, s); check(s); };
   const turn = fn => fighting((c, seat, a, s) => { need(c.active === seat && !c.flee, 'It is not your turn'); need(!(c.unit && c.turn.left), 'Draw your cards first'); fn(c, seat, a, s); });
   const inHand = (s, seat, id) => { const x = s.game.players[seat].hand.find(y => y.id === str(id)); need(x && !x.mana, 'Choose a battle card from your hand'); return x.id; };
+  const battle = (s, seat, id) => { const v = s.game.players[seat].vanguard; return v && !v.mana && v.id === id ? id : inHand(s, seat, id); };
+  // the vanguard passes through the hand only at the moment it is played
+  const pull = (c, seat, id) => { const p = c.game.players[seat]; if (p.vanguard && p.vanguard.id === id) { p.hand.push(p.vanguard); p.vanguard = null; } return id; };
   // Explore raid: each player picks a rider, then one shared RaidSession runs on the combat screen.
   const riderUnits = (g, i) => (g.claimed[`${i}:explore`] ? [] : at(g, i, 'explore').filter(u => u.hero && u.hero.health > 0));
   function startSession(s) {
@@ -121,7 +129,7 @@
   function journal(was, s, seat, name, a) {
     const out = [], c = s.combat || was.combat, g = s.game;
     if (WORDS[name]) out.push(`${who(seat)} ${WORDS[name]}.`);
-    if (name === 'effect') out.push(`${who(seat)} played ${was.game.players[seat].hand.find(x => x.id === a.card).name} as an effect.`);
+    if (name === 'effect') out.push(`${who(seat)} played ${[...was.game.players[seat].hand, was.game.players[seat].vanguard].find(x => x && x.id === a.card).name} as an effect.`);
     if (name === 'attack') out.push(`${who(seat)}: ${c.unit.name} makes a ${a.type} attack on ${a.who === 'hero' ? c.attack.target.unit.hero.name : c.attack.target.unit.name}.`);
     if (name === 'card' && s.hold) out.push(`${who(seat)} played an attack card face down.`);
     const k = s.combat && s.combat.attack && s.combat.attack.clashes, before = was.combat && was.combat.attack ? was.combat.attack.clashes.length : 0;
@@ -171,7 +179,7 @@
   // the last card each player turned over from the top of their deck
   const show = (s, i, card) => { if (card) { s.revealed = s.revealed || [null, null]; s.revealed[i] = { name: card.name, img: card.img }; } };
   function applyDamage(c, s, a, before = []) {
-      const seat = 1 - c.active, out = resolveDamage(c, { spread: s.picks.map(i => c.pending.spreadOptions[i]), bloodBoil: s.boil, resist: a.resist !== false, bond: !!a.bond });
+      const seat = 1 - c.active, out = resolveDamage(c, { spread: s.picks.map(i => c.pending.spreadOptions[i]), bloodBoil: s.boil, vanguard: a.vanguard === true, resist: a.resist !== false, bond: !!a.bond });
       const hits = out.damage, guard = out.guard.map(x => x.name);
       show(s, seat, out.guard[out.guard.length - 1]);
       s.step = null;
@@ -185,9 +193,9 @@
     if (!canResist(c, spread)) applyDamage(c, s, { resist: false, auto: true }, s.log);
   }
   function finishAttack(c, s) {
-    const { att, def } = s.structs; s.structs = null;
+    const { att, def, vanguard } = s.structs; s.structs = null;
     const type = c.attack.type, veiled = !!(c.attack.clashes[0] && c.attack.clashes[0].faceDown);
-    const r = endAttack(c, { chooseAttacker: () => att.shift() || [], chooseDefender: () => def.shift() || [] });
+    const r = endAttack(c, { vanguard, chooseAttacker: () => att.shift() || [], chooseDefender: () => def.shift() || [] });
     const flipped = veiled ? [`Face-down card flipped: ${clashLine(r.clashes[0].att, r.clashes[0].def, type)}`] : [];
     s.log = [...flipped, ...r.lines, ...(r.revealed.length ? [`Revealed as damage: ${r.revealed.map(x => x.dmg ? `${x.name} (melee: ${x.dmg.melee}, magic: ${x.dmg.magic}, breath: ${x.dmg.breath})` : x.name).join(', ')}.`] : [])];
     if (r.revealed.length) show(s, c.active, r.revealed[r.revealed.length - 1]);
@@ -202,6 +210,14 @@
     searchTake: fighting((c, seat, a) => searchTake(c, seat, str(a.card))),
     arrange: fighting((c, seat, a) => arrangeTop(c, seat, { top: (Array.isArray(a.top) ? a.top : []).map(i => int(i, 1)), bottom: (Array.isArray(a.bottom) ? a.bottom : []).map(i => int(i, 1)) })),
     showCard: fighting((c, seat, a, s) => show(s, seat, showCard(c, seat, str(a.card)))),
+    vanguardClash(s, seat, a) {
+      const q = s.clashAsk; need(q && q.use[seat] === null, 'Nothing to choose');
+      q.use[seat] = a.use === true;
+      if (q.use.includes(null)) return;
+      s.clashAsk = null;
+      openFight(s, q.where, sidesAt(s, q.where), q.copies, q.use);
+    },
+    setVanguard: fighting((c, seat, a) => setVanguard(c, seat, str(a.card))),
     copy(s, seat, a) {
       need(s.copy && s.copy.seat === seat && s.game.winner === null, 'No talent to choose');
       const name = a.name == null ? null : one(a.name, s.copy.options), where = s.copy.where;
@@ -211,7 +227,7 @@
     done(s, seat) {
       need(s.stage === 'play' && ['kingdom', 'combat', 'levelup'].includes(s.game.phase) && s.game.winner === null, 'Not now');
       need(!eggPending(s.game, seat), 'Choose a mountain for your egg first');
-      need(!s.combat && !s.copy && !s.raids[seat] && !s.aim && !(s.riders && s.riders[seat] !== null) && !(s.raid && s.raid.riders.some(r => r.player === seat)), 'Finish your fight or raid first');
+      need(!s.combat && !s.clashAsk && !s.copy && !s.raids[seat] && !s.aim && !(s.riders && s.riders[seat] !== null) && !(s.raid && s.raid.riders.some(r => r.player === seat)), 'Finish your fight or raid first');
       s.ready[seat] = true;
       if (s.game.phase === 'combat') startSession(s);
       if (s.ready.every(Boolean)) advance(s);
@@ -267,7 +283,7 @@
     peek(s, seat, a) { phase(s.game, 'combat'); need(!s.combat && !s.copy && at(s.game, seat, 'seek').length && !s.game.claimed[`${seat}:seek`] && s.game.locations.seek.reward.reorder, 'Nothing to look at'); s.peek = s.peek || [null, null]; s.peek[seat] = s.peek[seat] || one(a.lane, LANES); },
     altitude: turn((c, seat, a) => changeAltitude(c, one(a.delta, [1, -1]))),
     charge: turn((c, seat, a) => charge(c, list(a.cards))),
-    effect: fighting((c, seat, a) => playEffect(c, seat, str(a.card), { delta: a.delta === -1 ? -1 : 1 })),
+    effect: fighting((c, seat, a) => playEffect(c, seat, pull(c, seat, str(a.card)), { delta: a.delta === -1 ? -1 : 1 })),
     attack: turn((c, seat, a, s) => {
       declareAttack(c, { type: one(a.type, ['melee', 'breath']), target: { unit: dragon(c.game, 1 - seat, a.dragon), who: one(a.who, ['hero', 'dragon']) },
         defenderDraw: 'manual', dragonCard: a.dragonCard == null ? undefined : str(a.dragonCard) });
@@ -276,10 +292,10 @@
     }),
     card: fighting((c, seat, a, s) => { // attacker commits face down, defender answers or skips
       need(c.attack && !s.structs, 'No attack is running');
-      if (seat === c.active) { need(!s.hold, 'Your card is already down'); need(c.attack.clashes.length < maxSuccess(c) && c.attack.successes < maxSuccess(c), 'No more attack cards'); need(!showPending(c), 'Your opponent must show a card first'); s.hold = inHand(s, seat, a.card); s.veil = a.hidden === true && has(c.unit, 'Sphixas') && c.attack.type === 'melee' && !c.attack.clashes.length; return; }
+      if (seat === c.active) { need(!s.hold, 'Your card is already down'); need(c.attack.clashes.length < maxSuccess(c) && c.attack.successes < maxSuccess(c), 'No more attack cards'); need(!showPending(c), 'Your opponent must show a card first'); s.hold = battle(s, seat, a.card); s.veil = a.hidden === true && has(c.unit, 'Sphixas') && c.attack.type === 'melee' && !c.attack.clashes.length; return; }
       need(!(c.turn.reflex && c.turn.reflex.left), 'Finish drawing first');
       need(s.hold, 'Wait for the attacker');
-      const r = clash(c, s.hold, a.card === null ? null : inHand(s, seat, a.card), { faceDown: s.veil });
+      const r = clash(c, pull(c, c.active, s.hold), a.card === null ? null : pull(c, seat, battle(s, seat, a.card)), { faceDown: s.veil });
       if (!s.veil) s.log.push(`${r.winner === 'attacker' ? 'Attacker' : 'Defender'} won the clash (${r.reason}).`);
       s.hold = null; s.veil = false;
     }),
@@ -293,7 +309,7 @@
         return d && d.kind === 'bonus' && structureReady(st, c.game.players[i].played) && d.bonus !== (key === 'att' ? 'shield' : 'sword') && eligible.length
           ? [{ seat: i, key, name: d.name, level: st.level, eligible }] : [];
       }));
-      s.structs = { queue, att: [], def: [] };
+      s.structs = { queue, att: [], def: [], vanguard: a.vanguard === true };
       if (!queue.length) finishAttack(c, s);
     }),
     structure: fighting((c, seat, a, s) => {
@@ -310,9 +326,10 @@
     pursue: fighting((c, seat, a) => { need(seat !== c.active && Array.isArray(a.units), 'Not your choice'); choosePursuers(c, a.units.map(i => dragon(c.game, seat, i))); jousts(c); }),
     chase: fighting((c, seat, a, s) => {
       need(c.flee && c.flee.pursuers && s.chase[seat] === undefined, 'Not now');
-      s.chase[seat] = a.dragon === null ? null : { n: int(a.dragon, 2), extra: a.extra === true };
+      s.chase[seat] = a.dragon === null ? null : { n: int(a.dragon, 2), extra: a.extra === true, vanguard: a.vanguard === true };
       if (s.chase.includes(undefined)) return;
       const side = i => (s.chase[i] === null ? null : { unit: dragon(c.game, i, s.chase[i].n), extra: s.chase[i].extra });
+      [0, 1].forEach(i => { if (s.chase[i] && s.chase[i].vanguard) revealVanguard(c.game.players[i]); });
       [0, 1].forEach(i => { if (s.chase[i] !== null) show(s, i, c.game.players[i].deck[s.chase[i].extra ? 1 : 0]); });
       const out = fleeClash(c, side(c.active), side(1 - c.active));
       s.log = [out ? `The chase ends: ${out}.` : 'Ride clash resolved.', c.rideText]; s.chase = [undefined, undefined]; jousts(c);
@@ -421,12 +438,12 @@
       return;
     }
     if (g.phase === 'combat') { // fights and raids are skipped, not played out
-      const c = s.combat, unrewarded = c || s.copy || s.fights.length;
+      const c = s.combat, unrewarded = c || s.clashAsk || s.copy || s.fights.length;
       if (c) {
         if (c.flee) { (c.flee.shown || []).forEach((cards, i) => g.players[i].deck.unshift(...cards.splice(0))); c.flee = null; }
         finishCombat(c);
       }
-      s.combat = null; s.copy = null; s.fights = [];
+      s.combat = null; s.clashAsk = null; s.copy = null; s.fights = [];
       if (unrewarded) nextFight(s);
       g.players.forEach((p, i) => {
         recoverCards(p, rng);
@@ -447,7 +464,7 @@
     chargeCount: (d.breath || []).length, ...(own && { breath: d.breath || [] }),
   });
   const player = (p, own, phase) => ({
-    ...take(p, 'gold ore essence eggs mountains structures ballistas discard burn empire'),
+    ...take(p, 'gold ore essence eggs mountains structures ballistas discard burn empire vanguard'),
     dragons: p.dragons.map(d => unit(d, own)),
     deckCount: p.deck.length, reserveCount: p.manaDeck.length, handCount: p.hand.length, kingdomCount: p.kingdomHand.length + COLORS.reduce((n, c) => n + p.eggs[c], 0), trainerCount: p.trainer.length,
     ...(own && { hand: p.hand, kingdomHand: p.kingdomHand, clutch: p.clutch, trainer: p.trainer.map(d => unit(d, true)), reserve: sorted(p.manaDeck), eggCards: eggCards(p) }),
@@ -481,6 +498,7 @@
       raid: state.raid ? { ...Object.setPrototypeOf(state.raid, RaidSession.prototype).view(seat),
         riders: state.raid.riders.map(r => ({ player: r.player, unit: g.players[r.player].dragons.indexOf(r.unit), placed: !!r.card })) } : null,
       copy: state.copy || null,
+      clashAsk: state.clashAsk ? { where: state.clashAsk.where, chosen: state.clashAsk.use[seat] !== null } : null,
       riderSent: !!(state.riders && state.riders[seat] !== null),
       rewards: state.rewards || [], log: state.log || [], journal: state.journal || [], raiding: !!(state.raids && state.raids[seat]), fight: fight(state, seat),
       step: state.combat && state.combat.pending ? { at: state.step, limit: state.combat.pending.spreadLimit, options: state.combat.pending.spreadOptions.map(o => (o.who === 'hero' ? o.unit.hero.name : o.unit.name)) } : null,

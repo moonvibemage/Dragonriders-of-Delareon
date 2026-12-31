@@ -1147,7 +1147,8 @@ function bury(game, rng = Math.random) {
 // After a combat or raid: battle and mana cards go back to their own decks. extra = charged breath cards.
 function recoverCards(p, rng = Math.random, extra = []) {
   const burnedItems = p.burn.filter(c => c.kind === 'magic'); // burned items stay in the burn pile
-  const cards = p.deck.concat(p.hand, p.discard, p.burn.filter(c => c.kind !== 'magic'), p.manaDeck, extra);
+  const cards = p.deck.concat(p.hand, p.discard, p.burn.filter(c => c.kind !== 'magic'), p.manaDeck, extra, p.vanguard || []);
+  p.vanguard = null;
   p.kingdomHand.push(...cards.filter(c => c.kind === 'magic'));
   p.deck = shuffle(cards.filter(c => !c.mana && c.kind !== 'magic'), rng); p.manaDeck = shuffle(cards.filter(c => c.mana), rng);
   p.hand = []; p.discard = []; p.burn = burnedItems;
@@ -1374,12 +1375,24 @@ function fromHand(p, id) {
 }
 // Next-card bonuses for one player, each a list of [amount, source].
 const noBonus = () => ({ attack: [], meleeAttack: [], defence: [], melee: [] });
+// Vanguard: one face-up card left of the deck, set before the command clash. A used slot stays empty.
+const placeVanguards = (game, rng = Math.random) => game.players.forEach(p => { if (!p.vanguard) p.vanguard = draw(p, 'deck', rng); });
+// Used instead of a top-card reveal: it goes on top of the deck and is revealed from there.
+function revealVanguard(p) { if (p.vanguard) { p.deck.unshift(p.vanguard); p.vanguard = null; } }
+function setVanguard(c, player, id) {
+  const p = c.game.players[player];
+  need(!p.vanguard, 'Your vanguard slot is full');
+  need(p.hand.some(x => x.id === id && !x.mana), 'Choose a battle card from your hand');
+  p.vanguard = fromHand(p, id);
+}
 // Fauxas: pass copies = { player0: talentName, player1: talentName } so it applies before the command clash.
-function createCombat(game, entrants, copies = {}, rng = Math.random) {
+function createCombat(game, entrants, copies = {}, rng = Math.random, use = []) {
   entrants.forEach((list, i) => list.forEach(u => {
     u.copied = null; u.breath = []; u.extraCharge = 0; u.rideBonus = 0; u.charged = false; u.bonded = false;
     if (u.name === 'Fauxas' && copies[i]) u.copied = copies[i];
   }));
+  placeVanguards(game, rng);
+  use.forEach((u, i) => { if (u) revealVanguard(game.players[i]); });
   const first = startCombat(game, entrants, rng);
   return { game, entrants, participants: entrants.map(l => l.slice()), rng, log: [game.commandClash.text], active: first, unit: null, attack: null, turn: {}, killed: [0, 0] };
 }
@@ -1552,6 +1565,7 @@ function endAttack(c, opts = {}) {
   let flat = plus[at.type] + (at.type !== 'magic' ? u.damageBonus || 0 : 0) + (at.type === 'breath' ? at.manaTotal : 0) + (at.spell ? n * at.spell.damage : 0);
   if (at.type === 'breath') flat += (u.fx && u.fx.breath) || 0; // Hadir: once per attack
   const instances = [];
+  if (opts.vanguard) revealVanguard(p);
   const revealed = peek(p, n, c.rng);
   revealed.forEach(card => {
     instances.push({ amount: (card.dmg ? card.dmg[at.type] : 0) + flat, element });
@@ -1610,6 +1624,7 @@ function resolveDamage(c, opts = {}) {
   // Ring of fortune: a second card per instance for the primary hero; the max-resist one is chosen.
   const fortune = at.target.who === 'hero' && !!gear(target, 'fortune');
   const needy = instances.filter(inst => opts.resist !== false && [at.target, ...spread].some(t => statOf(t, inst.element) > 0));
+  if (opts.vanguard && needy.length) revealVanguard(def);
   const seen = needy.length ? peek(def, needy.length * (fortune ? 2 : 1), c.rng).slice() : [];
   instances.forEach(inst => {
     const targets = [at.target, ...spread];
@@ -2079,7 +2094,7 @@ function foresight(c, ids, from = 'deck') {
   drawCards(c, p, cards.length, from);
 }
 
-const api = { searchCards, searchTake, lookCards, arrangeTop, showPending, showCard, eggCards, clashLine, SIZE_ICONS, DOMINANCE_ICON, eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
+const api = { placeVanguards, revealVanguard, setVanguard, EMPIRE_LANE, searchCards, searchTake, lookCards, arrangeTop, showPending, showCard, eggCards, clashLine, SIZE_ICONS, DOMINANCE_ICON, eggPending, chooseEggMountain, locationXp, RaidSession, clashReason, canResist, combineResist, resistOf, bury, recoverCards, advanceEmpireLane, defendEmpire, empireCombat, startRaid, finishEmpireRaid, declareFlee, choosePursuers, fleeClash, resolveAcademia, acquire, contestedLocations, NO_COMBAT, LOCATIONS, UNHATCHABLE_EGGS, newEggSupply, gainEgg, returnEggs, exploreReward, seekReward, peekLane, spendEggs, useHeroTalent, raidContext, useDragonAbility, MAGIC_ITEM_BACK, heroBurnClasses, useCauldron, ABILITIES, ABILITY_BACK, learnAbility, castAbility, foresight, joustReveal, resolveDamage, createCombat, beginTurn, changeAltitude, charge, playEffect, declareAttack, clash, endAttack, useTalent, rideClash, endTurn, finishCombat, peek, PHASES, compareSides, RIDE_ORDER, RAID_ORDER, startOptions, setupPlayer, newGame, nextPhase, collectResources, burnForMana, manaToReserve, assignHero, equipItem, deployFromTrainer, revealLocations, fly, mountainReward, raidValue, raidReward, resolveExploreRaid, empireRaid, fleeStep, startCombat, endCombat, raiseStat, upgradeAbility, grow, autoLane, nextLaneText, ICONS, ICON_FILES, COIN_NAME, ACTION_COSTS, costOf, costSVG, payCost, hatch, MAGIC_ITEMS, LANES, newMarket, advanceLane, priceOf, marketView, startBuyPhase, buyAdvance, buyAction, MANA_CARDS, structureReady, resolveStructures, fireBallistas, STRUCTURES, STRUCTURE_BACK, IMAGES, EMPIRES, MOUNTAINS, allImagePaths, ELEMENT, TIE_ORDER, ATTACKS, CARDS, START, DRAFT_STEPS, DraftManager, runDraft, HEROES, RACE_RESIST, DRAGON_CARDS, DRAGON_REGION, EGG_REGION, manaCard, shuffle, makePlayer, draw, reveal, resolveClash, damageInstance, attack, startTurn };
 if (typeof module !== 'undefined') module.exports = api;
 
 // ---- Self-test: node engine.js ----

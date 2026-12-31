@@ -41,5 +41,12 @@
       say(found ? 'Relay works on this network.' : 'Relay not reachable: check the login in config.js, or this network blocks it.');
     } catch (e) { say(`Relay test failed: ${e.message}`); }
   };
+  if (matchMedia('(pointer: coarse)').matches) {
+    const safe = $('safe');
+    safe.style.cssText = 'position:fixed;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+    $('lobby').append(MobileView.checkbox());
+    // no redraw needed: the CSS follows the stage size
+    MobileView.init(safe, $('stage'), () => {});
+  }
   Net.start();
 })();

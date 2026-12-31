@@ -109,3 +109,14 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 #debugBox .list{display:grid;gap:3px;overflow-y:auto;min-height:120px}
 #debugBox .list button{display:flex;align-items:center;gap:6px;text-align:left}
 #debugBox .list img{width:28px;height:36px;object-fit:contain}
+.track{position:fixed;right:4px;top:50%;translate:0 -50%;z-index:15;display:flex;align-items:center;gap:4px;pointer-events:none}
+.track img{width:32px}.track div{display:grid;gap:3px}
+.track i{width:16px;height:16px;border-radius:50%;border:2px solid var(--gold);background:var(--night)}.track i.now{background:var(--gold)}
+#board{padding-right:62px}
+.m #stage{display:flex;flex-direction:column;overflow:hidden;background:var(--night)}
+.m #board{flex:1;min-height:0;width:100%;overflow:auto}
+.m header{grid-template-columns:auto 1fr auto;font-size:13px}.m #logo{height:44px}
+.m .card{-webkit-touch-callout:none;user-select:none}
+.m .units .min .card{height:calc(var(--h)*.35)}.m .units .min .owner+.owner,.m .units .min .stack{display:none}
+.m .market{grid-template-columns:1fr}
+#press{position:absolute;inset:0;z-index:998;display:flex;justify-content:center;background:#000d;padding:8px}#press img{height:100%;max-width:100%;object-fit:contain}
