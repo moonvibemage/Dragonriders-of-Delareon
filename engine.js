@@ -1252,7 +1252,7 @@ function nextPhase(game, rng = Math.random) {
   }
   game.phase = PHASES[(PHASES.indexOf(game.phase) + 1) % PHASES.length];
   if (game.phase === 'kingdom') { returnEggs(game, rng); game.players.forEach(collectResources); game.eggChoice = game.players.map(needsDragon); }
-  if (game.phase === 'fly') { game.locations = revealLocations(rng); game.claimed = {}; game.players.forEach(p => p.dragons.forEach(d => { d.location = null; })); }
+  if (game.phase === 'fly') { game.prep = [false, false]; game.locations = revealLocations(rng); game.claimed = {}; game.players.forEach(p => p.dragons.forEach(d => { d.location = null; })); }
   if (game.phase === 'buy') game.buy = startBuyPhase(game.market, game.players, game.first, game.round);
   return game;
 }
@@ -1379,6 +1379,8 @@ const noBonus = () => ({ attack: [], meleeAttack: [], defence: [], melee: [] });
 const placeVanguards = (game, rng = Math.random) => game.players.forEach(p => { if (!p.vanguard) p.vanguard = draw(p, 'deck', rng); });
 // Used instead of a top-card reveal: it goes on top of the deck and is revealed from there.
 function revealVanguard(p) { if (p.vanguard) { p.deck.unshift(p.vanguard); p.vanguard = null; } }
+// Top n cards with the vanguard counting as the first; it stays in its slot.
+const peekV = (p, n, rng, v) => (v && p.vanguard && n ? [p.vanguard, ...peek(p, n - 1, rng)] : peek(p, n, rng));
 function setVanguard(c, player, id) {
   const p = c.game.players[player];
   need(!p.vanguard, 'Your vanguard slot is full');
@@ -1394,6 +1396,7 @@ function createCombat(game, entrants, copies = {}, rng = Math.random, use = []) 
   placeVanguards(game, rng);
   use.forEach((u, i) => { if (u) revealVanguard(game.players[i]); });
   const first = startCombat(game, entrants, rng);
+  use.forEach((u, i) => { const p = game.players[i]; if (u && !p.vanguard) p.vanguard = p.deck.shift(); });
   return { game, entrants, participants: entrants.map(l => l.slice()), rng, log: [game.commandClash.text], active: first, unit: null, attack: null, turn: {}, killed: [0, 0] };
 }
 // The active player picks a unit, then draws cards equal to its command.
@@ -1565,8 +1568,7 @@ function endAttack(c, opts = {}) {
   let flat = plus[at.type] + (at.type !== 'magic' ? u.damageBonus || 0 : 0) + (at.type === 'breath' ? at.manaTotal : 0) + (at.spell ? n * at.spell.damage : 0);
   if (at.type === 'breath') flat += (u.fx && u.fx.breath) || 0; // Hadir: once per attack
   const instances = [];
-  if (opts.vanguard) revealVanguard(p);
-  const revealed = peek(p, n, c.rng);
+  const revealed = peekV(p, n, c.rng, opts.vanguard);
   revealed.forEach(card => {
     instances.push({ amount: (card.dmg ? card.dmg[at.type] : 0) + flat, element });
     flat = 0;
@@ -1624,8 +1626,7 @@ function resolveDamage(c, opts = {}) {
   // Ring of fortune: a second card per instance for the primary hero; the max-resist one is chosen.
   const fortune = at.target.who === 'hero' && !!gear(target, 'fortune');
   const needy = instances.filter(inst => opts.resist !== false && [at.target, ...spread].some(t => statOf(t, inst.element) > 0));
-  if (opts.vanguard && needy.length) revealVanguard(def);
-  const seen = needy.length ? peek(def, needy.length * (fortune ? 2 : 1), c.rng).slice() : [];
+  const seen = needy.length ? peekV(def, needy.length * (fortune ? 2 : 1), c.rng, opts.vanguard).slice() : [];
   instances.forEach(inst => {
     const targets = [at.target, ...spread];
     const half = spread.length ? Math.ceil(inst.amount / 2) : inst.amount, rest = inst.amount - half;
@@ -1654,8 +1655,7 @@ function resolveDamage(c, opts = {}) {
       }
       if (dealt && inst.element === 'divine' && has(u, 'Deusek')) u.health = Math.min(u.maxHealth, u.health + 1);
       if (dealt && k === 0 && inst.element === 'ice' && has(u, 'Wrylixes') && def.hand.length) {
-        const id = (opts.discard || []).find(x => def.hand.some(h => h.id === x)) || def.hand[0].id;
-        def.discard.push(fromHand(def, id));
+        c.owed = Math.min((c.owed || 0) + 1, def.hand.length);
       }
     });
   });
@@ -1682,6 +1682,7 @@ function strike(c, unit, who, amount, element, by) {
   const stat = resistOf(unit, who, element);
   const guard = stat > 0 ? peek(c.game.players[unitPlayer(c, unit)], 1, c.rng)[0] : null;
   const type = element === 'melee' ? 'melee' : element === 'arcane' ? 'magic' : 'breath';
+  if (guard) c.game.players[unitPlayer(c, unit)].shownCard = guard;
   const dealt = Math.max(0, amount - (guard && guard.white && guard.white.includes(type) ? stat : Math.floor(stat / 2)));
   body.health -= dealt;
   if (alive && body.health <= 0 && who === 'dragon') c.killed[by] += 1;
@@ -1846,7 +1847,8 @@ function rideClash(c, flee, pursue) {
     if (!s) return null;
     const p = c.game.players[i];
     // a chase costs no stamina
-    const card = s.extra && peek(p, 2, c.rng, []).length > 1 ? p.deck.splice(1, 1)[0] : draw(p, 'deck', c.rng, []);
+    const van = s.vanguard && p.vanguard;
+    const card = van ? p.vanguard : s.extra && peek(p, 2, c.rng, []).length > 1 ? p.deck.splice(1, 1)[0] : draw(p, 'deck', c.rng, []);
     return card ? { unit: s.unit, card, player: i } : null;
   });
   const parts = ({ unit, card }) => {
@@ -1870,7 +1872,7 @@ function rideClash(c, flee, pursue) {
   c.rideText = `Fleeing: ${tell(f, c.active)}. Pursuing: ${tell(g, 1 - c.active)}. ${verdict}`;
   // ride cards are held aside until the chase ends
   if (c.flee) c.flee.shown = c.flee.shown || [[], []];
-  [f, g].forEach(s => { if (s) (c.flee ? c.flee.shown[s.player] : c.game.players[s.player].discard).push(s.card); });
+  [f, g].forEach(s => { if (s && s.card !== c.game.players[s.player].vanguard) (c.flee ? c.flee.shown[s.player] : c.game.players[s.player].discard).push(s.card); });
   if (f && g && r) {
     const [win, lose] = r > 0 ? [f, g] : [g, f];
     lance(c, win.unit, lose.unit, []);
@@ -2013,6 +2015,7 @@ function lance(c, winner, loser, tired) {
   const amount = rank(winner, 'lancing');
   if (!amount || loser.health <= 0) return;
   const stat = resistOf(loser, 'dragon', 'melee'), guard = stat > 0 ? peek(c.game.players[unitPlayer(c, loser)], 1, c.rng, tired)[0] : null;
+  if (guard) c.game.players[unitPlayer(c, loser)].shownCard = guard;
   loser.health -= Math.max(0, amount - (guard && guard.white.includes('melee') ? stat : Math.floor(stat / 2)));
   if (loser.health <= 0) c.killed[unitPlayer(c, winner)] += 1;
 }

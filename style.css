@@ -157,3 +157,14 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .m #board[data-phase=combat] .fit>.zone{grid-column:auto;order:1;align-content:start}
 .m #board[data-phase=combat] .fit>.arena{order:2}
 .m #board[data-phase=combat] .slot{width:40px;min-height:0;font-size:9px}.m #board[data-phase=combat] .slot .card{height:calc(var(--h)*.35)}
+
+.sized{position:relative}.sized>.size-icon{position:absolute;top:2px;right:2px;z-index:2;width:calc(var(--h)*.264);height:calc(var(--h)*.264)}
+.sized:has(>p)>.size-icon{position:static}
+.dragon-wrap{margin-right:20px}.dragon-wrap>.alt-wing{translate:-50% 0;margin:0;z-index:1}
+.duo{display:flex;flex-direction:column;align-items:center;gap:4px}
+.card:has(img[src*="dragon_"]),.card:has(img[src*="hero_"]){zoom:.95}
+.track i{display:grid;place-items:center;font:700 11px/1 Cinzel,serif;font-style:normal}
+.track i:first-child{color:#ff4b3a}.track i:last-child{color:#3ddc5a}.track i.now{color:#000}
+#phases>strong{align-self:center}
+#phases button[data-prep]::before{content:"Prepare units";position:absolute;left:50%;top:calc(100% + 17px);translate:-50% 0;white-space:nowrap;font-size:11px;color:var(--gold)}
+#phases:has([data-prep]){padding-bottom:18px}

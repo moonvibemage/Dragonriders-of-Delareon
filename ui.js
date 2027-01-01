@@ -144,8 +144,8 @@
     if (v.ready[v.seat]) return [lead('Waiting for your opponent to finish.'), ...deck];
     if (v.needEgg) return [lead('You have no dragon. Choose a mountain to draw an egg from.'),
       bar(...me.mountains.map((m, i) => act(`Draw egg: ${m.region} mountain`, 'chooseEgg', { index: i }))), ...section('Your mountains', me.mountains.map(m => card(`${m.region} mountain`, m.img))), ...deck];
-    return [bar(action(showPurse ? 'Hide kingdom hand and mana reserve' : 'Show kingdom hand and mana reserve', true, () => { showPurse = !showPurse; render(); })), ...(showPurse ? [...purse(me), bar(...cardMoves(me))] : []), bar(act(`Advance ${laneName(EMPIRE_LANE[me.empire.element])} lane`, 'advanceLane', {}), ...burning, ...hatching,
-      ...me.trainer.map((d, i) => act(`Deploy ${d.name}`, 'deploy', { index: i }))), act('Finish kingdom phase', 'done', {}), ...deck];
+    return [...deck, bar(action(showPurse ? 'Hide kingdom hand and mana reserve' : 'Show kingdom hand and mana reserve', true, () => { showPurse = !showPurse; render(); })), ...(showPurse ? [...purse(me), bar(...cardMoves(me))] : []), bar(act(`Advance ${laneName(EMPIRE_LANE[me.empire.element])} lane`, 'advanceLane', {}), ...burning, ...hatching,
+      ...me.trainer.map((d, i) => act(`Deploy ${d.name}`, 'deploy', { index: i }))), act('Finish kingdom phase', 'done', {})];
   }
   function buy(v, me) {
     const mine = v.buy.turn === v.seat, advancing = v.buy.step === 'advance';
@@ -166,7 +166,16 @@
         ...me.ballistas.map((x, index) => costly(`Ammo for ${art(x).name}`, ACTION_COSTS.ammo, 'buy', { type: 'ammo', index }, mine))),
       ...market(v, mine), bar(action(picked.pay ? 'Hide mana and eggs' : 'Pay with mana cards or eggs', true, () => { picked.pay = !picked.pay; render(); })), ...(picked.pay ? purse(me) : [])];
   }
+  const hatches = () => { const picks = chosenEggs(); return picks.filter(e => e.dragon).flatMap(e => {
+    const args = to => ({ color: e.color, name: e.dragon, to, mana: payment().mana, eggs: plain(e.color, picks), dragons: named(e.color, picks).filter(n => n !== e.dragon) });
+    return [act(`Hatch and deploy ${e.dragon}`, 'hatch', args('deploy'))];
+  }); };
   function flying(v, me) {
+    if (v.prep && !v.prep.every(Boolean)) {
+      if (v.prep[v.seat]) return [lead('Waiting for your opponent to finish preparing.')];
+      return [lead('Prepare units.'), ...purse(me), bar(...cardMoves(me), ...me.reserve.filter(c => (picked.mana || []).includes(c.id)).map(c => act(`Move ${c.name} to kingdom hand`, 'fromReserve', { id: c.id })),
+        ...hatches(), ...me.trainer.map((d, i) => act(`Deploy ${d.name}`, 'deploy', { index: i }))), act('Finished preparing', 'prepared', {})];
+    }
     const places = v.locations, seen = [card('Mountain', places.mountain.img), card(places.explore.name, places.explore.img), card(places.seek.name, places.seek.img)];
     const top = section('This round', seen);
     if (v.defend.some(Boolean)) {
@@ -200,8 +209,10 @@
     const at = n => (n === top ? -1 : n === bottom ? 1 : 0);
     r.append(...[...indexes].sort((x, y) => at(x) - at(y)).filter(n => p.dragons[n]).map((n, k) => {
       const d = p.dragons[n], row = el('div', { className: 'row mid' });
-      row.append(...(k === 0 && hand ? [hand] : []), owner('dragon', { d, text: num(`${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`) }, [], inCombat),
-        ...(d.hero ? [owner('hero', { d: d.hero, text: num(`${d.hero.health} health`) + (defends ? ' <b>+1 defence</b>' : '') }, d.hero.items)] : []));
+      const duo = el('div', { className: 'duo' });
+      duo.append(...(d.hero ? [owner('hero', { d: d.hero, text: num(`${d.hero.health} health`) + (defends ? ' <b>+1 defence</b>' : '') }, d.hero.items)] : []),
+        owner('dragon', { d, text: num(`${d.health} health, stamina ${d.stamina}, charge ${d.chargeCount}`) }, [], inCombat));
+      row.append(...(k === 0 && hand ? [hand] : []), duo);
       if (focus !== undefined && n !== focus) row.classList.add('min');
       return row;
     }));
@@ -237,8 +248,9 @@
           if (row.either) ['resource', 'symbol'].forEach(p => { const x = action(p === 'symbol' ? 'Tower card' : 'Essence', true, choose('reward', p)); x.setAttribute('aria-pressed', (picked.reward || 'resource') === p); b.push(x); });
           if (row.essence) b.push(...COLORS.map(c => iconAction(c, '', choose('color', c), c === color)));
           if (row.lanes && row.lanes.length > 1) row.lanes.forEach(l => { const x = action(l === 'magic' ? 'Magic item' : 'Mana card', true, choose('lane', l)); x.setAttribute('aria-pressed', (picked.lane || row.lanes[0]) === l); b.push(x); });
+          if (row.picks > 1) row.lanes.forEach(l => { const x = action(`Second card: ${l === 'magic' ? 'magic item' : 'mana'}`, true, choose('lane2', l)); x.setAttribute('aria-pressed', (picked.lane2 || row.lanes[0]) === l); b.push(x); });
           if (row.symbol === 'tower' && me.ballistas.length >= 3) me.ballistas.forEach((t, k) => { const x = action(`If a ballista: replace ${art(t).name}`, true, choose('replace', k)); x.setAttribute('aria-pressed', (picked.replace || 0) === k); b.push(x); });
-          b.push(act('Claim raid reward', 'claimRaid', { color, pick: picked.reward, lane: picked.lane, replace: picked.replace }));
+          b.push(act('Claim raid reward', 'claimRaid', { color, pick: picked.reward, lane: picked.lane, lane2: picked.lane2, replace: picked.replace }));
         }
       } else {
         b.push(say(R.gained && R.gained.length ? `Reward: ${R.gained.join(', ')}.` : 'No reward.'));
@@ -257,17 +269,23 @@
     const arena = () => {
       const top = mine ? 'def' : 'att', low = mine ? 'att' : 'def';
       const gap = text => el('span', { className: 'gap', textContent: text });
+      const back = () => card('Face-down card', './combat_back.png');
       const column = (x, y) => { const c = el('div', { className: 'pair' }); c.append(x, y); return c; };
-      const face = (k, key) => (k[key] ? card(k[key].name, k[key].img) : gap(key === 'att' && k.hidden ? 'face down' : 'no card'));
+      const face = (k, key) => (k[key] ? card(k[key].name, k[key].img) : key === 'att' && k.hidden ? back() : gap('no card'));
       const pairs = el('div', { className: 'pairs' }), r = el('div', { className: 'arena' });
       pairs.append(column(el('strong', { textContent: 'Opponent' }), el('strong', { textContent: 'You' })), ...f.table.map(k => column(face(k, top), face(k, low))),
-        ...(at && at.committed ? [column(mine ? gap('') : gap('face down'), mine ? gap('face down') : gap(''))] : []));
+        ...(at && at.committed ? [column(mine ? gap('') : back(), mine ? back() : gap(''))] : []));
       r.append(pairs, battleLog(v));
       return r;
     };
     const b = [], mana = held.filter(c => c.mana).map(c => c.id), dragonCard = held.find(c => c.cls === 'dragon');
     const st = v.step, card1 = (held.find(c => !c.mana) || {}).id;
-    if (v.structs) {
+    if (v.owed) {
+      if (mine) b.push(say('Your opponent is choosing a discard.'));
+      else b.push(say(`Wrylixes: select a card to discard (${v.owed}).`), act('Discard selected card', 'discard', { card: one }, !!one));
+    } else if (v.pause.length) {
+      b.push(v.pause.includes(v.seat) ? act('Continue (done with abilities)', 'proceed', {}) : say('Your opponent may still use an ability.'));
+    } else if (v.structs) {
       const q = v.structs, on = picked.st || (picked.st = []);
       if (q.seat !== v.seat) b.push(say('Waiting for your opponent’s structure targets.'));
       else b.push(say(`${q.name}: pick up to ${q.level} of your played cards.`), ...q.eligible.map(n => action(`${on.includes(n) ? '✓ ' : ''}Card ${n + 1}: ${at.clashes[n][q.key].name}`, true, () => flip(on, n))),
@@ -409,13 +427,15 @@
     const head = el('p', { className: 'turn round' });
     const lead1 = v.dominance * (v.seat ? -1 : 1);
     const track = el('aside', { className: 'track' }), steps7 = el('div', {});
-    steps7.append(...[-3, -2, -1, 0, 1, 2, 3].map(n => el('i', { className: n === Math.max(-3, Math.min(3, lead1)) ? 'now' : '' })));
+    steps7.append(...[-3, -2, -1, 0, 1, 2, 3].map(n => el('i', { className: n === Math.max(-3, Math.min(3, lead1)) ? 'now' : '', textContent: n === -3 ? 'L' : n === 3 ? 'W' : '' })));
     steps7.setAttribute('aria-label', `Dominance ${lead1}`);
     const key = el('div', {});
     key.append(el('img', { src: DOMINANCE_ICON, alt: 'Dominance' }), el('b', { textContent: `R${v.round}` }));
     track.append(key, steps7);
     const lift = body => { // the screen's explanation joins the round line
-      const isLead = n => n.classList.contains('lead');
+      const isLead = n => n.classList.contains('lead') && !(n.textContent.startsWith('Fight at') && (where.textContent = n.textContent));
+      body.filter(n => n.textContent.startsWith('Fight at')).forEach(n => { where.textContent = n.textContent; n.remove(); });
+      body = body.filter(n => !(n.classList.contains('lead') && n.textContent.startsWith('Fight at')));
       head.append(...body.filter(isLead).map(n => el('span', { textContent: n.textContent })));
       return [head, ...body.filter(n => !isLead(n)), restart(v), track];
     };
@@ -427,7 +447,6 @@
         Actions: [...(rich ? [stats(me)] : []), ...(v.phase === 'combat' ? v.log.slice(-3).map(say) : []), ...steps[v.phase](v, me)],
         Yours: [...section('Your empire', holdings(me, true, v.phase !== 'combat')), ...(v.phase === 'buy' ? [] : section('Your units', units(me)))],
         Opponent: [stats(foe, 'Opponent:', `Kingdom hand ${foe.kingdomCount}, trainer ${foe.trainerCount}.`), ...section("Opponent's empire", holdings(foe, v.phase !== 'buy', v.phase !== 'combat')), ...(v.phase === 'buy' ? [] : section("Opponent's units", units(foe)))],
-        ...(home && !v.ready[v.seat] && !v.needEgg && { Market: market(v) }),
       };
       const open = groups[group] ? group : 'Actions';
       return lift([bar(...Object.keys(groups).map(n => { const b = action(n, true, () => { group = n; render(); }); b.setAttribute('aria-pressed', n === open); return b; })), ...groups[open]]);
@@ -435,7 +454,7 @@
     return lift([...(rich ? [stats(me)] : []), ...(v.phase === 'combat' && !v.fight ? v.log.map(say) : []), ...(v.phase === 'buy' ? [] : section('Your empire', holdings(me, true, v.phase !== 'combat'))), ...steps[v.phase](v, me),
       // the buy screen has no empire card, dragons or heroes
       ...(v.phase === 'buy' ? [...section('Your buildings', holdings(me, false)), ...section("Opponent's buildings", holdings(foe, false))]
-        : [...section('Your units', units(me)), ...(home && !v.ready[v.seat] && !v.needEgg ? market(v) : []),
+        : [...section('Your units', units(me)),
           ...(rich ? [stats(foe, 'Opponent:', `Kingdom hand ${foe.kingdomCount}, trainer ${foe.trainerCount}.`)] : []),
           ...section("Opponent's empire", holdings(foe, true, v.phase !== 'combat')), ...section("Opponent's units", units(foe))])]);
   }
@@ -467,6 +486,7 @@
 
   function render() {
     CardZoom.hide();
+    where.textContent = '';
     document.body.classList.toggle('ingame', !!view);
     document.body.classList.toggle('inplay', !!view && view.stage === 'play');
     board.dataset.phase = view && !browse ? view.phase : '';
@@ -476,6 +496,7 @@
       p === phase ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current');
       b.disabled = !(view && view.stage === 'play' && (p === phase || ['kingdom', 'buy', 'fly', 'levelup'].includes(p)));
       b.setAttribute('aria-pressed', p === browse);
+      b.toggleAttribute('data-prep', p === 'fly' && !!view && !!view.prep && phase === 'fly' && !view.prep.every(Boolean));
       b.hidden = p === 'setup' && !!view && view.stage === 'play';
     });
     const scroll = () => board.querySelectorAll('.log').forEach(d => { d.scrollTop = d.scrollHeight; });
@@ -487,10 +508,12 @@
       board.prepend(box); fit(); requestAnimationFrame(fit);
     }
   }
+  const where = el('strong', {});
   PHASE_LIST.forEach(p => {
     const s = el('button', { type: 'button', textContent: LABELS[p], onclick: () => { browse = view && p !== view.phase ? p : null; render(); } });
     s.dataset.phase = p; nav.append(s);
   });
+  nav.append(where);
   addEventListener('view', ({ detail }) => {
     view = detail;
     if (view.phase !== phaseSeen || view.stage !== 'play') { browse = null; phaseSeen = view.phase; }
