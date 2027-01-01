@@ -493,7 +493,7 @@
     dragons: p.dragons.map(d => unit(d, own)),
     deckCount: p.deck.length, reserveCount: p.manaDeck.length, handCount: p.hand.length, kingdomCount: p.kingdomHand.length + COLORS.reduce((n, c) => n + p.eggs[c], 0), trainerCount: p.trainer.length,
     ...(own && { hand: p.hand, kingdomHand: p.kingdomHand, clutch: p.clutch, trainer: p.trainer.map(d => unit(d, true)), reserve: sorted(p.manaDeck), eggCards: eggCards(p) }),
-    ...(own && phase === 'kingdom' && { deck: sorted(p.deck) }), // sorted: the draw order stays hidden
+    ...(own && { deck: sorted(p.deck) }), // sorted: the draw order stays hidden
   });
   const fight = ({ combat: c, game, hold, where, chase }, seat) => {
     if (!c) return null;
@@ -526,7 +526,7 @@
       clashAsk: state.clashAsk ? { where: state.clashAsk.where, chosen: state.clashAsk.use[seat] !== null } : null,
       riderSent: !!(state.riders && state.riders[seat] !== null),
       rewards: state.rewards || [], log: state.log || [], journal: state.journal || [], raiding: !!(state.raids && state.raids[seat]), fight: fight(state, seat),
-      step: state.combat && state.combat.pending ? { at: state.step, limit: state.combat.pending.spreadLimit, options: state.combat.pending.spreadOptions.map(o => (o.who === 'hero' ? o.unit.hero.name : o.unit.name)) } : null,
+      step: state.combat && state.combat.pending ? { at: state.step, bond: (({ unit: u }) => !!(u.hero && !u.bonded && u.hero.bondTokens > 0))(state.combat.pending.at.target), limit: state.combat.pending.spreadLimit, options: state.combat.pending.spreadOptions.map(o => (o.who === 'hero' ? o.unit.hero.name : o.unit.name)) } : null,
       pause: (state.pause && state.pause.seats) || [],
       owed: (state.combat && state.combat.owed) || 0,
       structs: (state.structs && state.structs.queue[0]) || null,

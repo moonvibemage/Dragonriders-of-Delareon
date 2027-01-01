@@ -854,7 +854,7 @@ function newGame(players, rng = Math.random, first = 0) {
   players.forEach(collectResources); // round 1 mountain gains
   return { eggSupply: newEggSupply(players, rng), locations: null, claimed: {}, players, market: newMarket(rng, { // the starting heroes are not for sale
     dragon: CARDS.filter(c => c.cls === 'dragon' && !drafted.has(c.id)), class: CARDS.filter(c => c.cls !== 'dragon' && !drafted.has(c.id)),
-    hero: HEROES.filter(h => !players.some(p => p.dragons.some(d => d.hero && d.hero.name === h.name))).map(h => ({ ...h, kind: 'hero' })) }), round: 1, phase: 'kingdom', first, dominance: 0, gigantic: [], winner: null };
+    hero: HEROES.filter(h => !players.some(p => p.dragons.some(d => d.hero && d.hero.name === h.name))).map(h => ({ ...h, kind: 'hero' })) }), round: 1, phase: 'kingdom', first, dominance: 0, winner: null };
 }
 
 // Kingdom
@@ -1161,7 +1161,7 @@ function endCombat(game, entrants, killed = [0, 0], rng = Math.random) {
       d.experience += xp;
       if (d.hero) {
         d.hero.experience += xp;
-        const hurt = d.health < d.startHealth || d.hero.health < d.hero.maxHealth;
+        const hurt = !!(d.wounded || d.hero.wounded); // damage taken in this combat, even if healed since
         d.hero.bondEarned = Math.min(2, d.hero.bondEarned ? d.hero.bondEarned + (hurt ? 1 : 0) : 1);
         d.hero.bondTokens = d.hero.bondEarned; // spent tokens refill
       }
@@ -1209,7 +1209,6 @@ function grow(game, player, dragon, size, pay) {
   const element = ELEMENT[dragon.type];
   Object.assign(dragon, { size, maxHealth: g.health, maxStamina: g.stamina, ride: g.ride, damageBonus: g.bonus });
   dragon.resist[element] = (dragon.resist[element] || 0) + 1;
-  if (size === 'gigantic' && !game.gigantic.done) game.gigantic.push(player);
 }
 
 // Units still here when the combat phase ends gain 1 extra experience.
@@ -1238,11 +1237,6 @@ function nextPhase(game, rng = Math.random) {
   game.players.forEach(p => p.dragons.forEach(d => { d.fx = {}; d.raidBonus = 0; }));
   if (game.phase === 'combat') { game.players.forEach(p => p.trainer.forEach(d => { d.experience += 2; })); locationXp(game); }
   if (game.phase === 'levelup') {
-    if (game.gigantic.length && !game.gigantic.done) {
-      const who = [...new Set(game.gigantic)];
-      if (who.length === 1) addDominance(game, who[0], 1);
-      game.gigantic.done = true;
-    }
     game.players.forEach(p => p.dragons.forEach(d => { d.health = d.maxHealth; if (d.hero) d.hero.health = d.hero.maxHealth; }));
     if (game.round >= 10 && game.winner === null) game.winner = game.dominance > 0 ? 0 : game.dominance < 0 ? 1 : 'draw';
     if (game.winner !== null) return game;
@@ -1390,7 +1384,7 @@ function setVanguard(c, player, id) {
 // Fauxas: pass copies = { player0: talentName, player1: talentName } so it applies before the command clash.
 function createCombat(game, entrants, copies = {}, rng = Math.random, use = []) {
   entrants.forEach((list, i) => list.forEach(u => {
-    u.copied = null; u.breath = []; u.extraCharge = 0; u.rideBonus = 0; u.charged = false; u.bonded = false;
+    u.copied = null; u.breath = []; u.extraCharge = 0; u.rideBonus = 0; u.charged = false; u.bonded = false; u.wounded = false; if (u.hero) u.hero.wounded = false;
     if (u.name === 'Fauxas' && copies[i]) u.copied = copies[i];
   }));
   placeVanguards(game, rng);
@@ -1641,6 +1635,7 @@ function resolveDamage(c, opts = {}) {
       const dealt = Math.max(0, amount - (isMax ? stat : Math.floor(stat / 2)));
       const body = bodyOf(t), alive = body.health > 0;
       body.health -= dealt;
+      if (dealt) body.wounded = true;
       if (alive && body.health <= 0 && t.who === 'dragon') c.killed[c.active] += 1;
       log.push({ target: t, element: inst.element, amount, dealt, max: isMax });
       if (dealt && at.type === 'melee' && inst.element === 'melee') {
@@ -1651,6 +1646,7 @@ function resolveDamage(c, opts = {}) {
       if (inst.element === 'arcane' && t.who === 'dragon' && amount > dealt && dragonRank(t.unit, 'reflectivescales')) {
         const caster = at.spell && !at.spell.byDragon && u.hero ? u.hero : u, was = caster.health > 0;
         caster.health -= amount - dealt;
+        caster.wounded = true;
         if (caster === u && was && u.health <= 0) c.killed[foe] += 1;
       }
       if (dealt && inst.element === 'divine' && has(u, 'Deusek')) u.health = Math.min(u.maxHealth, u.health + 1);
@@ -1685,6 +1681,7 @@ function strike(c, unit, who, amount, element, by) {
   if (guard) c.game.players[unitPlayer(c, unit)].shownCard = guard;
   const dealt = Math.max(0, amount - (guard && guard.white && guard.white.includes(type) ? stat : Math.floor(stat / 2)));
   body.health -= dealt;
+  if (dealt) body.wounded = true;
   if (alive && body.health <= 0 && who === 'dragon') c.killed[by] += 1;
   return dealt;
 }
@@ -2016,7 +2013,9 @@ function lance(c, winner, loser, tired) {
   if (!amount || loser.health <= 0) return;
   const stat = resistOf(loser, 'dragon', 'melee'), guard = stat > 0 ? peek(c.game.players[unitPlayer(c, loser)], 1, c.rng, tired)[0] : null;
   if (guard) c.game.players[unitPlayer(c, loser)].shownCard = guard;
-  loser.health -= Math.max(0, amount - (guard && guard.white.includes('melee') ? stat : Math.floor(stat / 2)));
+  const hit = Math.max(0, amount - (guard && guard.white.includes('melee') ? stat : Math.floor(stat / 2)));
+  loser.health -= hit;
+  if (hit) loser.wounded = true;
   if (loser.health <= 0) c.killed[unitPlayer(c, winner)] += 1;
 }
 // Checks the hero knows the ability and holds its class card and mana. Nothing is spent yet.

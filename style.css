@@ -148,9 +148,10 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 #press .pick,#press .shut{position:absolute;top:4px;z-index:2;min-height:44px;min-width:44px;border:0;border-radius:8px;color:#fff;font:700 15px Cinzel,Georgia,serif}
 #press .pick{left:4px;background:#1f8a3b;padding:0 14px}#press .shut{right:4px;background:#c62828;font-size:22px}
 .m #board[data-phase=kingdom] .card:has(img[src*="mountains"]),.m #board[data-phase=kingdom] .card:has(img[src*="hero_"]){height:calc(var(--h)*1.3)}
-.m #board[data-phase=combat] .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.25)}
+.m #board[data-phase=combat] .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.4)}
 .m #board[data-phase=combat] .card:has(img[src*="hero_"]){height:calc(var(--h)*1.25)}
 .m #board[data-phase=combat] .units .min .card:has(img){height:var(--h)}
+.m #board[data-phase=combat] .units .min .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.12)}
 .m #board[data-phase=combat] .fit:has(>.zone){display:grid;grid-template-columns:1fr 1fr;align-content:start;column-gap:8px}
 .m #board[data-phase=combat] .fit:has(>.zone)>*{grid-column:1/-1;order:3}
 .m #board[data-phase=combat] .fit>.turn{order:0}
@@ -160,6 +161,11 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 
 .sized{position:relative}.sized>.size-icon{position:absolute;top:2px;right:2px;z-index:2;width:calc(var(--h)*.264);height:calc(var(--h)*.264)}
 .sized:has(>p)>.size-icon{position:static}
+.slots.withhand{flex:1 1 100%;align-items:flex-start}.slots.withhand>.hand{flex:1;min-width:0;justify-content:flex-end;align-content:flex-start}
+.market>.side{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:4px;padding:4px;border:1px dashed var(--gold)}.market>.side .action{margin:0;font-size:12px;padding:6px 8px;min-height:0}
+.bonds{display:inline-flex;gap:2px;vertical-align:middle}.bond{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--gold);color:var(--night);font:700 11px/1 Cinzel,serif}
+.m .bond{width:14px;height:14px;font-size:9px}
+.m #board .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.15)}
 .dragon-wrap{margin-right:20px}.dragon-wrap>.alt-wing{translate:-50% 0;margin:0;z-index:1}
 .duo{display:flex;flex-direction:column;align-items:center;gap:4px}
 .card:has(img[src*="dragon_"]),.card:has(img[src*="hero_"]){zoom:.95}
