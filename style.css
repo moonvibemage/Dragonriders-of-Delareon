@@ -117,7 +117,7 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .m #board{flex:1;min-height:0;width:100%;overflow:auto}
 .m header{grid-template-columns:auto 1fr auto;font-size:13px}.m #logo{height:44px}
 .m .card{-webkit-touch-callout:none;user-select:none}
-.m .units .min .card{height:calc(var(--h)*.35)}.m .units .min .owner+.owner,.m .units .min .stack{display:none}
+.m .units .min .card{height:calc(var(--h)*.35)}.m .units .min .stack{display:none}
 .m .market{grid-template-columns:1fr}
 #press{position:absolute;inset:0;z-index:998;display:flex;justify-content:center;background:#000d;padding:8px}#press img{height:100%;max-width:100%;object-fit:contain}
 #menu{justify-self:end;padding:4px 10px;background:var(--wood);color:var(--parchment);border:1px solid var(--gold);font:inherit;cursor:pointer}
@@ -147,25 +147,31 @@ button:focus-visible{outline:3px solid var(--sapphire);outline-offset:2px}
 .m .action.tab[aria-pressed=true]{background:#14532d;color:#fff;outline:0}
 #press .pick,#press .shut{position:absolute;top:4px;z-index:2;min-height:44px;min-width:44px;border:0;border-radius:8px;color:#fff;font:700 15px Cinzel,Georgia,serif}
 #press .pick{left:4px;background:#1f8a3b;padding:0 14px}#press .shut{right:4px;background:#c62828;font-size:22px}
-.m #board[data-phase=kingdom] .card:has(img[src*="mountains"]),.m #board[data-phase=kingdom] .card:has(img[src*="hero_"]){height:calc(var(--h)*1.3)}
-.m #board[data-phase=combat] .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.4)}
-.m #board[data-phase=combat] .card:has(img[src*="hero_"]){height:calc(var(--h)*1.25)}
-.m #board[data-phase=combat] .units .min .card:has(img){height:var(--h)}
-.m #board[data-phase=combat] .units .min .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.12)}
-.m #board[data-phase=combat] .fit:has(>.zone){display:grid;grid-template-columns:1fr 1fr;align-content:start;column-gap:8px}
-.m #board[data-phase=combat] .fit:has(>.zone)>*{grid-column:1/-1;order:3}
-.m #board[data-phase=combat] .fit>.turn{order:0}
-.m #board[data-phase=combat] .fit>.zone{grid-column:auto;order:1;align-content:start}
-.m #board[data-phase=combat] .fit>.arena{order:2}
-.m #board[data-phase=combat] .slot{width:40px;min-height:0;font-size:9px}.m #board[data-phase=combat] .slot .card{height:calc(var(--h)*.35)}
-
+/* phone cards: width and height are both set, so a card can never collapse or leave an empty box around its art */
+.m #board .card{--ch:var(--h);height:var(--ch);width:calc(var(--ch)*.674);aspect-ratio:auto;max-width:none;flex:none;zoom:1;background:none}
+.m #board .card.wide{width:calc(var(--ch)*1.2)}
+.m #board .lane .card{width:100%;height:auto;max-height:none;aspect-ratio:530/786}
+.m #board .lane .card.wide{aspect-ratio:786/655}
+.m #board .units .min .card{--ch:calc(var(--h)*.85)}
+.m #board .slot .card{--ch:calc(var(--h)*.6)}
+.m #board .pair .card,.m #board .stack .card{--ch:calc(var(--h)*.7)}
+.m .row{justify-content:center}
+.m #board[data-phase=combat] .zone{flex-wrap:nowrap;justify-content:center;gap:6px}
+.m #board[data-phase=combat] .units{min-width:0}
+.m #board[data-phase=combat] .row.mid{flex-wrap:nowrap;align-items:center;margin:2px 0}
+.m .duo{flex-direction:row;align-items:flex-start}
+.m .hand{flex:0 1 auto;justify-content:center}
+.m .slots{gap:4px;margin:0}
+.m .slot{width:auto;min-width:44px;min-height:0;font-size:9px}
+.m .arena{min-height:0;padding:3px 0}
+.m .pair .gap{height:calc(var(--h)*.7)}
+@media (orientation:portrait){.m #debugBox{left:4px;right:auto;top:4px;bottom:auto;align-items:flex-start;font-size:10px}}
+.action.fly{background:#1f6fd6;color:#fff}
+.action.flee{background:#7b3fb5;color:#fff}
+.action.talent{background:#c0392b;color:#fff}
+.action.draw{background:#1f8a3b;color:#fff}
 .sized{position:relative}.sized>.size-icon{position:absolute;top:2px;right:2px;z-index:2;width:calc(var(--h)*.264);height:calc(var(--h)*.264)}
 .sized:has(>p)>.size-icon{position:static}
-.slots.withhand{flex:1 1 100%;align-items:flex-start}.slots.withhand>.hand{flex:1;min-width:0;justify-content:flex-end;align-content:flex-start}
-.market>.side{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:4px;padding:4px;border:1px dashed var(--gold)}.market>.side .action{margin:0;font-size:12px;padding:6px 8px;min-height:0}
-.bonds{display:inline-flex;gap:2px;vertical-align:middle}.bond{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--gold);color:var(--night);font:700 11px/1 Cinzel,serif}
-.m .bond{width:14px;height:14px;font-size:9px}
-.m #board .card:has(img[src^="./dragon_"]){height:calc(var(--h)*1.15)}
 .dragon-wrap{margin-right:20px}.dragon-wrap>.alt-wing{translate:-50% 0;margin:0;z-index:1}
 .duo{display:flex;flex-direction:column;align-items:center;gap:4px}
 .card:has(img[src*="dragon_"]),.card:has(img[src*="hero_"]){zoom:.95}

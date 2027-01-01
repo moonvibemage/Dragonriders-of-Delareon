@@ -19,7 +19,7 @@ const MobileView = (() => {
       width: (turned ? h : w) + 'px', height: (turned ? w : h) + 'px',
       transform: turned ? `translateX(${w}px) rotate(90deg)` : 'none'
     });
-    stage.style.setProperty('--h', Math.round((turned ? wrap.clientWidth : wrap.clientHeight) * .275) + 'px');
+    stage.style.setProperty('--h', Math.round((turned ? wrap.clientWidth : wrap.clientHeight) * .34) + 'px');
     prompt.style.display = upright && !rotated ? 'flex' : 'none';
     onChange && onChange();
   }
